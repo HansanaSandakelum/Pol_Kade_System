@@ -1,6 +1,7 @@
 import { useEffect, useRef } from 'react';
 import { useQuery } from '@tanstack/react-query';
-import { Ban, ClipboardList, History, Keyboard, PauseCircle, PlayCircle, Printer, ScanSearch, Undo2, User, UserRoundSearch, WifiOff } from 'lucide-react';
+import { Ban, ClipboardList, History, Keyboard, Lock, Maximize2, Minimize2, PauseCircle, PlayCircle, Printer, ScanSearch, Undo2, User, UserRoundSearch, WifiOff } from 'lucide-react';
+import { useAuthStore } from '@renderer/stores/authStore';
 import { Spinner } from '@renderer/components/ui';
 import { cn } from '@renderer/lib/cn';
 import { formatMoney } from '@renderer/lib/money';
@@ -43,6 +44,8 @@ function SellScreen({ session }: { session: RegisterSession }) {
   const cfg = useConfigStore((s) => s.config);
   const online = useConnectionStore((s) => s.status === 'online');
   const shortcutsOpen = useUiStore((s) => s.shortcutsOpen);
+  const sellFocus = useUiStore((s) => s.sellFocus);
+  const setSellFocus = useUiStore((s) => s.setSellFocus);
   const searchRef = useRef<QuickSearchHandle>(null);
   const checkoutRef = useRef<CheckoutPanelHandle>(null);
   const ui = useSellUi();
@@ -119,6 +122,14 @@ function SellScreen({ session }: { session: RegisterSession }) {
       if (fkeys[e.key] && !ctrl && !e.altKey) {
         e.preventDefault();
         fkeys[e.key]();
+        return;
+      }
+
+      // Ctrl+Shift+F: full-screen till mode on/off.
+      if (ctrl && e.shiftKey && !e.altKey && e.key.toLowerCase() === 'f') {
+        e.preventDefault();
+        const u = useUiStore.getState();
+        u.setSellFocus(!u.sellFocus);
         return;
       }
 
@@ -253,6 +264,16 @@ function SellScreen({ session }: { session: RegisterSession }) {
         <IconPill label="Keyboard shortcuts (F1)" onClick={() => useUiStore.getState().setShortcutsOpen(true)}>
           <Keyboard className="h-4 w-4" />
         </IconPill>
+        {sellFocus && (
+          <IconPill label="Lock the till" onClick={() => useAuthStore.getState().lock()}>
+            <Lock className="h-4 w-4" />
+          </IconPill>
+        )}
+        <Pill onClick={() => setSellFocus(!sellFocus)} className={cn(sellFocus ? 'bg-ink text-card hover:bg-ink/85' : '')}>
+          {sellFocus ? <Minimize2 className="h-4 w-4" /> : <Maximize2 className="h-4 w-4" />}
+          {sellFocus ? 'Exit full screen' : 'Full screen'}
+          <Kbd dark={sellFocus}>Ctrl+Shift+F</Kbd>
+        </Pill>
       </div>
 
       {/* Main: scan + bill | checkout */}

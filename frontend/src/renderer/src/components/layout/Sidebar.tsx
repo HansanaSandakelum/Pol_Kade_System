@@ -62,7 +62,7 @@ export function Sidebar() {
     { to: '/', key: 'home', icon: Home },
     { to: '/sell', key: 'sell', icon: ShoppingCart, any: ['sale.create'] },
     { to: '/credit', key: 'credit', icon: BookOpen, any: ['credit.give', 'credit.receive_payment'], badge: credit.data?.overdueCount },
-    { to: '/reports', key: 'reporting', icon: BarChart3, any: ['reports.view_all', 'reports.view_own'], badge: conn.health?.warnings.length },
+    { to: '/reports', key: 'reporting', icon: BarChart3, any: ['reports.view_all', 'reports.view_own'] },
     { to: '/catalog', key: 'catalog', icon: Tags, any: ['catalog.manage'] },
     { to: '/inventory', key: 'inventory', icon: Package, any: ['inventory.adjust', 'inventory.stocktake_approve'] },
     { to: '/purchases', key: 'purchases', icon: Truck, any: ['purchases.manage'] },

@@ -27,6 +27,11 @@ export function registerAppIpc(getMain: () => BrowserWindow | null) {
     const w = getMain();
     if (w) w.setFullScreen(!w.isFullScreen());
   });
+  ipcMain.on(IPC.appSetFullscreen, (_e, on: unknown) => {
+    const w = getMain();
+    // kiosk mode already covers the screen; leave it alone
+    if (w && !w.isKiosk() && w.isFullScreen() !== (on === true)) w.setFullScreen(on === true);
+  });
   ipcMain.on(IPC.appQuit, () => app.quit());
   ipcMain.on(IPC.appOpenExternal, (_e, url: unknown) => {
     if (typeof url === 'string' && /^https?:\/\//.test(url)) void shell.openExternal(url);

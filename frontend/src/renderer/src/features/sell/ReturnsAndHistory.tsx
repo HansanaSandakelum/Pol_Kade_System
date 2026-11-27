@@ -80,8 +80,7 @@ function ReturnForm({ sale, onDone }: { sale: Sale; onDone: () => void }) {
     onSuccess: (r) => {
       const cashBack = r.return.refundBreakdown?.filter((b) => b.method === 'cash').reduce((a, b) => a + b.amount, 0) ?? 0;
       if (cashBack > 0) void openDrawer();
-      const voucher = r.return.refundBreakdown?.find((b) => b.giftCardCode)?.giftCardCode;
-      toast.success(`Refund ${formatMoney(r.return.refundTotal)}`, voucher ? `Store credit voucher ${voucher}` : r.return.receiptNo);
+      toast.success(`Refund ${formatMoney(r.return.refundTotal)}`, r.return.receiptNo);
       if (settings) void printReceiptHtml(saleReceiptHtml(r.sale, settings, cfg.receiptWidthMm));
       void qc.invalidateQueries({ queryKey: ['session'] });
       void qc.invalidateQueries({ queryKey: ['shift-sales'] });
@@ -154,7 +153,6 @@ function ReturnForm({ sale, onDone }: { sale: Sale; onDone: () => void }) {
           <Select value={method} onChange={(e) => setMethod(e.target.value)}>
             <option value="cash">Cash</option>
             <option value="card">Card</option>
-            <option value="store_credit">Store credit voucher</option>
             {(hasCredit || sale.customer?.credit) && <option value="credit_account">Customer credit account</option>}
           </Select>
         </Field>

@@ -38,7 +38,7 @@ export interface SalesReport {
 export const reportsApi = {
   dashboard: (period: Period) => get<DashboardData>('/reports/dashboard', { period }),
   sales: (q: Record<string, string | number | undefined>) => get<SalesReport>('/reports/sales', q),
-  /** any report as JSON (inventory, payments, credit, register-closures, gift-cards, tax, profit-loss) */
+  /** any report as JSON (inventory, payments, credit, register-closures, tax, profit-loss) */
   generic: <T = Record<string, unknown>>(name: string, q: Record<string, string | number | undefined>) => get<T>(`/reports/${name}`, q),
   export: (name: string, q: Record<string, string | number | undefined>, format: 'csv' | 'xlsx') => download(`/reports/${name}`, { ...q, export: format }),
 };

@@ -16,6 +16,7 @@ import { cn } from '@renderer/lib/cn';
 import { formatMoney } from '@renderer/lib/money';
 import { fmtDateTime, fromNow } from '@renderer/lib/format';
 import { PERMISSION_GROUPS } from '@renderer/lib/permissions';
+import { HIDDEN_METHODS, SOON_METHODS } from '@renderer/lib/payments';
 import type { PaymentMethod, Role, Settings, User } from '@renderer/types/api';
 import { printReceiptHtml, openDrawer, saveFile } from '../receipts/print';
 import i18n from '@renderer/i18n';
@@ -164,17 +165,25 @@ function PaymentsSection() {
   return (
     <Section title="Payment methods" subtitle="Shown on the payment screen in this order." onSave={() => save.mutate(['paymentMethods'])} saving={save.isPending}>
       <div className="divide-y divide-line rounded-xl border border-line">
-        {list.map((m, i) => (
-          <div key={m.method} className="flex items-center gap-4 px-4 py-2.5">
-            <div className="flex flex-col">
-              <button disabled={i === 0} onClick={() => move(i, -1)} className="text-muted disabled:opacity-20" aria-label="Move up"><ArrowUp className="h-3.5 w-3.5" /></button>
-              <button disabled={i === list.length - 1} onClick={() => move(i, 1)} className="text-muted disabled:opacity-20" aria-label="Move down"><ArrowDown className="h-3.5 w-3.5" /></button>
+        {list.map((m, i) =>
+          HIDDEN_METHODS.includes(m.method) ? null : SOON_METHODS.includes(m.method) ? (
+            <div key={m.method} className="flex items-center gap-4 px-4 py-2.5 opacity-60">
+              <div className="w-3.5" />
+              <span className="flex-1 text-sm font-medium">{PM_LABEL[m.method]}</span>
+              <Badge>Coming soon</Badge>
             </div>
-            <span className="flex-1 text-sm font-medium">{PM_LABEL[m.method]}</span>
-            <Checkbox checked={m.opensDrawer} onChange={(v) => update(list.map((x) => (x.method === m.method ? { ...x, opensDrawer: v } : x)))} label="Opens drawer" />
-            <Switch checked={m.enabled} onChange={(v) => update(list.map((x) => (x.method === m.method ? { ...x, enabled: v } : x)))} />
-          </div>
-        ))}
+          ) : (
+            <div key={m.method} className="flex items-center gap-4 px-4 py-2.5">
+              <div className="flex flex-col">
+                <button disabled={i === 0} onClick={() => move(i, -1)} className="text-muted disabled:opacity-20" aria-label="Move up"><ArrowUp className="h-3.5 w-3.5" /></button>
+                <button disabled={i === list.length - 1} onClick={() => move(i, 1)} className="text-muted disabled:opacity-20" aria-label="Move down"><ArrowDown className="h-3.5 w-3.5" /></button>
+              </div>
+              <span className="flex-1 text-sm font-medium">{PM_LABEL[m.method]}</span>
+              <Checkbox checked={m.opensDrawer} onChange={(v) => update(list.map((x) => (x.method === m.method ? { ...x, opensDrawer: v } : x)))} label="Opens drawer" />
+              <Switch checked={m.enabled} onChange={(v) => update(list.map((x) => (x.method === m.method ? { ...x, enabled: v } : x)))} />
+            </div>
+          ),
+        )}
       </div>
     </Section>
   );

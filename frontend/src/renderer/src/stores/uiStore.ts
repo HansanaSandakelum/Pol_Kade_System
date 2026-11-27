@@ -6,6 +6,9 @@ export type Theme = 'dark' | 'light';
 interface UiState {
   sidebarCollapsed: boolean;
   toggleSidebar(): void;
+  /** Sell page full-screen till mode: no sidebar, window fills the screen */
+  sellFocus: boolean;
+  setSellFocus(v: boolean): void;
   shortcutsOpen: boolean;
   setShortcutsOpen(v: boolean): void;
   /** per-PC colour theme; light is the default */
@@ -18,6 +21,8 @@ export const useUiStore = create<UiState>()(
     (set, get) => ({
       sidebarCollapsed: false,
       toggleSidebar: () => set({ sidebarCollapsed: !get().sidebarCollapsed }),
+      sellFocus: false,
+      setSellFocus: (sellFocus) => set({ sellFocus }),
       shortcutsOpen: false,
       setShortcutsOpen: (v) => set({ shortcutsOpen: v }),
       theme: 'light',
@@ -25,12 +30,12 @@ export const useUiStore = create<UiState>()(
     }),
     {
       name: 'gpos.ui',
-      partialize: (s) => ({ sidebarCollapsed: s.sidebarCollapsed, theme: s.theme }),
+      partialize: (s) => ({ sidebarCollapsed: s.sidebarCollapsed, theme: s.theme, sellFocus: s.sellFocus }),
       // v1: new light design — tills that only had the old dark default move to light once.
       version: 1,
       migrate: (persisted) => {
         const old = (persisted ?? {}) as { sidebarCollapsed?: boolean };
-        return { sidebarCollapsed: old.sidebarCollapsed ?? false, theme: 'light' as Theme };
+        return { sidebarCollapsed: old.sidebarCollapsed ?? false, theme: 'light' as Theme, sellFocus: false };
       },
     },
   ),

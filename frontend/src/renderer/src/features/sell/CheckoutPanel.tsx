@@ -1,6 +1,6 @@
 import { forwardRef, useEffect, useImperativeHandle, useRef, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
-import { AlertCircle, BadgePercent, Banknote, CheckCircle2, CreditCard, Loader2, WalletCards } from 'lucide-react';
+import { AlertCircle, BadgePercent, Banknote, CheckCircle2, CreditCard, Loader2, UserRound, Wallet, WalletCards } from 'lucide-react';
 import { cn } from '@renderer/lib/cn';
 import { formatMoney, parseMoney, quickTenders, toRupees } from '@renderer/lib/money';
 import { salesApi } from '@renderer/api/sales';
@@ -32,7 +32,8 @@ interface Props {
 /**
  * Quick checkout on the sell screen: totals, cash received, card balance and change, all inline.
  * Typical sale: scan → F8 type cash → Enter. Cash short? The rest goes on card.
- * Credit / QR / gift card / split payments use the full payment popup (F7).
+ * Credit: put the whole bill on the attached customer's credit account.
+ * Split payments (e.g. part cash, part credit) use the full payment popup (F7).
  */
 export const CheckoutPanel = forwardRef<CheckoutPanelHandle, Props>(function CheckoutPanel({ sessionId, online, credit, onDone }, ref) {
   const settings = useSettingsData();
@@ -41,7 +42,7 @@ export const CheckoutPanel = forwardRef<CheckoutPanelHandle, Props>(function Che
   const lastSale = useSellUi((s) => s.lastSale);
   const { submit, submitting } = useSubmitSale(sessionId);
 
-  const [mode, setMode] = useState<'cash' | 'card'>('cash');
+  const [mode, setMode] = useState<'cash' | 'card' | 'credit'>('cash');
   const [cashText, setCashText] = useState('');
   const [touched, setTouched] = useState(false);
   const [reference, setReference] = useState('');
@@ -51,14 +52,15 @@ export const CheckoutPanel = forwardRef<CheckoutPanelHandle, Props>(function Che
 
   const enabled = (m: PaymentMethod) => (settings?.paymentMethods ?? []).some((x) => x.method === m && x.enabled);
   const cardOn = !settings || enabled('card');
+  const creditOn = !settings || (enabled('credit') && settings.credit.enabled);
   const empty = lines.length === 0;
   const customerId = customer && !customer.isWalkIn ? customer.id : null;
 
   // Server-priced total for cash (kept live by useLiveQuote); a local estimate until it arrives.
   const estimate = lines.reduce((a, l) => a + estimateLine(l), 0);
   const cashDue = quote?.total ?? estimate;
-  const cashTyped = mode === 'card' ? 0 : touched ? (parseMoney(cashText) ?? 0) : cashDue;
-  const methods: PaymentMethod[] = mode === 'card' || cashTyped <= 0 ? ['card'] : cashTyped >= cashDue ? ['cash'] : ['cash', 'card'];
+  const cashTyped = mode !== 'cash' ? 0 : touched ? (parseMoney(cashText) ?? 0) : cashDue;
+  const methods: PaymentMethod[] = mode === 'credit' ? ['credit'] : mode === 'card' || cashTyped <= 0 ? ['card'] : cashTyped >= cashDue ? ['cash'] : ['cash', 'card'];
   const ownQuote = !(methods.length === 1 && methods[0] === 'cash');
 
   // Card / mixed payments can price differently (cash rounding), so ask the server for those.
@@ -71,8 +73,11 @@ export const CheckoutPanel = forwardRef<CheckoutPanelHandle, Props>(function Che
   });
   const shown = ownQuote ? (altQuote.data ?? quote) : quote;
   const due = ownQuote ? (altQuote.data?.total ?? cashDue) : cashDue;
-  const cardAmount = mode === 'card' ? due : Math.max(0, due - cashTyped);
+  const cardAmount = mode === 'credit' ? 0 : mode === 'card' ? due : Math.max(0, due - cashTyped);
   const change = mode === 'cash' ? Math.max(0, cashTyped - due) : 0;
+  // Credit: only items marked "credit allowed" can go on account.
+  const creditQuote = mode === 'credit' ? altQuote.data : undefined;
+  const creditBlocked = !!creditQuote && !creditQuote.lines.every((l) => l.creditAllowed) && creditQuote.creditAllowedTotal < creditQuote.total;
   const discounts = (shown?.lineDiscountTotal ?? 0) + (shown?.cartDiscountTotal ?? 0);
   const working = busy || submitting;
 
@@ -104,10 +109,46 @@ export const CheckoutPanel = forwardRef<CheckoutPanelHandle, Props>(function Che
     setMode('card');
     setTimeout(() => focusSelect(refRef.current), 0);
   };
+  const goCredit = () => {
+    if (!creditOn) return toast.warning('Credit sales are turned off in Settings');
+    setMode('credit');
+    // Credit needs a named customer: open the customer picker (it also has Quick credit registration).
+    if (!customerId) open('customer');
+  };
+
+  const completeCredit = async () => {
+    if (!customerId) {
+      toast.warning('Choose the credit customer first', 'Pick a customer or register one with Quick credit.');
+      return open('customer');
+    }
+    setBusy(true);
+    try {
+      let total: number;
+      try {
+        const q = await salesApi.quote({ customerId, lines: toSaleLines(lines), cartDiscount, paymentMethods: ['credit'] });
+        if (!q.lines.every((l) => l.creditAllowed) && q.creditAllowedTotal < q.total) {
+          toast.warning('Some items cannot be sold on credit', `Only ${formatMoney(q.creditAllowedTotal)} can go on account — use split payment (F7).`);
+          return;
+        }
+        total = q.total;
+      } catch (e) {
+        toast.error('Could not price the bill', errorMessage(e));
+        return;
+      }
+      const ok = await submit([{ method: 'credit', amount: total }], total);
+      if (ok) {
+        reset();
+        onDone();
+      }
+    } finally {
+      setBusy(false);
+    }
+  };
 
   const complete = async () => {
     if (working || empty) return;
     if (!online) return toast.error('The POS server is offline', 'Checkout is blocked until it reconnects.');
+    if (mode === 'credit') return completeCredit();
     if (cardAmount > 0 && !cardOn) {
       toast.warning(`${formatMoney(cardAmount)} still to pay`, 'Cash received is less than the amount due.');
       return focusSelect(cashRef.current);
@@ -214,10 +255,38 @@ export const CheckoutPanel = forwardRef<CheckoutPanelHandle, Props>(function Che
         </div>
 
         {/* Payment mode */}
-        <div role="radiogroup" aria-label="Payment method" className="grid grid-cols-2 gap-1 rounded-full bg-raised p-1">
+        <div role="radiogroup" aria-label="Payment method" className="grid grid-cols-3 gap-1 rounded-full bg-raised p-1">
           <ModeBtn active={mode === 'cash'} icon={Banknote} label="Cash" kbd="F8" onClick={goCash} />
           <ModeBtn active={mode === 'card'} icon={CreditCard} label="Card" kbd="F9" onClick={goCard} disabled={!cardOn} />
+          <ModeBtn active={mode === 'credit'} icon={Wallet} label="Credit" onClick={goCredit} disabled={!creditOn || empty} />
         </div>
+
+        {/* Credit: the whole bill goes on the customer's account */}
+        {mode === 'credit' && !empty && (
+          <div className="space-y-2 rounded-2xl bg-accent-tint p-3 text-[13px]">
+            <button type="button" tabIndex={-1} onClick={() => open('customer')} className="flex w-full items-center justify-between gap-2 rounded-xl bg-card px-3 py-2 text-left hover:bg-raised">
+              <span className="flex min-w-0 items-center gap-2">
+                <UserRound className="h-4 w-4 shrink-0 text-muted" />
+                <span className="truncate font-medium text-ink">{customerId ? customer!.name : 'Choose credit customer'}</span>
+              </span>
+              <Kbd>F3</Kbd>
+            </button>
+            {customerId && credit && (
+              <div className="grid grid-cols-2 gap-x-3 gap-y-1">
+                <Row l="Owes now" r={formatMoney(credit.balance)} />
+                <Row l="Available" r={formatMoney(credit.available)} />
+                <Row l="New balance" r={formatMoney(credit.balance + due)} />
+                <Row l="Limit" r={formatMoney(credit.creditLimit)} />
+              </div>
+            )}
+            {customerId && !credit && <p className="text-warning">This customer has no credit account. Open one with Quick credit (F3) using their phone number.</p>}
+            {customerId && credit && credit.balance + due > credit.creditLimit && <p className="font-medium text-warning">Over the credit limit — a manager PIN will be asked.</p>}
+            {customerId && credit && credit.status !== 'ok' && credit.balance + due <= credit.creditLimit && (
+              <p className="font-medium text-warning">Account is {credit.status.replace('_', ' ')} — a manager PIN may be asked.</p>
+            )}
+            {creditBlocked && <p className="font-medium text-danger">Only {formatMoney(creditQuote!.creditAllowedTotal)} of this bill can go on credit — use split payment (F7).</p>}
+          </div>
+        )}
 
         {/* Cash received */}
         {mode === 'cash' && (
@@ -300,9 +369,9 @@ export const CheckoutPanel = forwardRef<CheckoutPanelHandle, Props>(function Che
           </div>
         )}
 
-        {credit && (
+        {credit && mode !== 'credit' && (
           <div className="rounded-2xl bg-raised px-3 py-2 text-[12px] text-muted">
-            <span className="font-medium text-ink">On account:</span> owes {formatMoney(credit.balance)} · available {formatMoney(credit.available)} — use <Kbd>F7</Kbd> to put this bill on credit.
+            <span className="font-medium text-ink">On account:</span> owes {formatMoney(credit.balance)} · available {formatMoney(credit.available)} — press <span className="font-medium text-ink">Credit</span> to put this bill on account.
           </div>
         )}
 
@@ -318,18 +387,18 @@ export const CheckoutPanel = forwardRef<CheckoutPanelHandle, Props>(function Che
           disabled={empty || !online}
           className="flex h-11 shrink-0 items-center justify-center gap-2 rounded-full border border-line bg-card text-[13px] font-medium text-ink hover:bg-raised disabled:opacity-40"
         >
-          <WalletCards className="h-4 w-4 text-muted" /> Credit, QR or split payment <Kbd>F7</Kbd>
+          <WalletCards className="h-4 w-4 text-muted" /> Split payment (cash + card + credit) <Kbd>F7</Kbd>
         </button>
       </div>
 
       <button
         type="button"
         onClick={() => void complete()}
-        disabled={empty || working || !online}
+        disabled={empty || working || !online || (mode === 'credit' && creditBlocked)}
         className="flex h-16 w-full shrink-0 items-center justify-center gap-2.5 rounded-[20px] bg-primary text-[16px] font-medium text-primary-ink transition-colors hover:bg-primary/85 disabled:cursor-not-allowed disabled:opacity-40"
       >
         {working ? <Loader2 className="h-5 w-5 animate-spin" /> : <CheckCircle2 className="h-5 w-5" />}
-        {working ? 'Saving…' : `Complete sale · ${formatMoney(due)}`}
+        {working ? 'Saving…' : mode === 'credit' ? `Put on credit · ${formatMoney(due)}` : `Complete sale · ${formatMoney(due)}`}
         <Kbd dark>F10</Kbd>
       </button>
     </div>
@@ -345,7 +414,7 @@ function Row({ l, r, tone }: { l: string; r: string; tone?: 'success' }) {
   );
 }
 
-function ModeBtn({ active, icon: Icon, label, kbd, onClick, disabled }: { active: boolean; icon: React.ComponentType<{ className?: string }>; label: string; kbd: string; onClick: () => void; disabled?: boolean }) {
+function ModeBtn({ active, icon: Icon, label, kbd, onClick, disabled }: { active: boolean; icon: React.ComponentType<{ className?: string }>; label: string; kbd?: string; onClick: () => void; disabled?: boolean }) {
   return (
     <button
       type="button"
@@ -359,7 +428,7 @@ function ModeBtn({ active, icon: Icon, label, kbd, onClick, disabled }: { active
         active ? 'bg-primary text-primary-ink' : 'text-muted hover:text-ink',
       )}
     >
-      <Icon className="h-4 w-4" /> {label} <Kbd dark={active}>{kbd}</Kbd>
+      <Icon className="h-4 w-4" /> {label} {kbd && <Kbd dark={active}>{kbd}</Kbd>}
     </button>
   );
 }

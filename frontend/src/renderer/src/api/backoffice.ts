@@ -3,7 +3,6 @@ import type {
   AuditRow,
   BackupList,
   Expense,
-  GiftCard,
   Grn,
   ListQuery,
   PurchaseOrder,
@@ -77,12 +76,6 @@ export const expensesApi = {
   list: (q: ListQuery & { from?: string; to?: string; categoryId?: string }) => getList<Expense>('/expenses', q),
   create: (b: { categoryId: string; amount: number; method: string; paidFromSessionId?: string | null; note?: string; businessDate?: string }) => post<Expense>('/expenses', b),
   remove: (id: string) => del(`/expenses/${id}`),
-};
-
-export const giftCardsApi = {
-  list: (q: ListQuery) => getList<GiftCard>('/gift-cards', q),
-  get: (code: string) => get<GiftCard>(`/gift-cards/${encodeURIComponent(code)}`),
-  create: (b: { value: number; code?: string; expiresAt?: string | null; customerId?: string | null; sessionId?: string }) => post<GiftCard>('/gift-cards', b),
 };
 
 export const settingsApi = {

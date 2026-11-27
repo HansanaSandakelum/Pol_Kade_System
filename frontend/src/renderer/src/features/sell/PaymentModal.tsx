@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { Banknote, CreditCard, Gift, Landmark, QrCode, Star, Trash2, Wallet, WalletCards, type LucideIcon } from 'lucide-react';
+import { Banknote, CreditCard, Landmark, QrCode, Star, Trash2, Wallet, type LucideIcon } from 'lucide-react';
 import { Button, Input, Modal, Numpad, Spinner } from '@renderer/components/ui';
 import { cn } from '@renderer/lib/cn';
 import { formatMoney, parseMoney, quickTenders, toRupees } from '@renderer/lib/money';
@@ -13,6 +13,7 @@ import { toSaleLines, useCartStore } from '@renderer/stores/cartStore';
 import { useConfigStore } from '@renderer/stores/configStore';
 import { toast } from '@renderer/stores/toastStore';
 import { useSettingsData } from '@renderer/hooks/useAppData';
+import { LIVE_METHODS, SOON_METHODS } from '@renderer/lib/payments';
 import type { PaymentInput, PaymentMethod, Sale } from '@renderer/types/api';
 import { creditSlipHtml, saleReceiptHtml } from '../receipts/templates';
 import { openDrawer, printReceiptHtml } from '../receipts/print';
@@ -25,17 +26,14 @@ interface PayRow {
   method: PaymentMethod;
   amount: number; // cash: tendered
   reference?: string;
-  giftCardCode?: string;
 }
 
-const META: Record<PaymentMethod, { icon: LucideIcon; key?: string }> = {
+const META: Partial<Record<PaymentMethod, { icon: LucideIcon; key?: string }>> = {
   cash: { icon: Banknote, key: 'C' },
   card: { icon: CreditCard, key: 'D' },
   credit: { icon: Wallet, key: 'K' },
-  qr: { icon: QrCode, key: 'Q' },
+  qr: { icon: QrCode },
   bank: { icon: Landmark },
-  gift_card: { icon: Gift },
-  store_credit: { icon: WalletCards },
   loyalty: { icon: Star },
 };
 
@@ -82,7 +80,8 @@ export function PaymentModal({ sessionId }: { sessionId: string }) {
   const change = Math.max(0, cash - Math.max(0, due - nonCash));
   const creditAmount = rows.filter((r) => r.method === 'credit').reduce((a, r) => a + r.amount, 0);
   const credit = quote.data?.customer?.credit ?? null;
-  const enabled = (settings?.paymentMethods ?? []).filter((m) => m.enabled && (m.method !== 'loyalty' || settings?.loyalty.enabled));
+  // Only cash, card and credit can be used today; QR, bank and loyalty show greyed out as "coming soon".
+  const enabled = (settings?.paymentMethods ?? []).filter((m) => m.enabled && LIVE_METHODS.includes(m.method));
 
   // Default the entry to the remaining amount whenever it changes.
   useEffect(() => {
@@ -101,8 +100,7 @@ export function PaymentModal({ sessionId }: { sessionId: string }) {
     if (m !== 'cash') amt = Math.min(amt, Math.max(0, due - nonCash)); // non-cash can't exceed the bill
     if (m === 'credit' && quote.data) amt = Math.min(amt, quote.data.lines.every((l) => l.creditAllowed) ? amt : quote.data.creditAllowedTotal - creditAmount);
     if (amt <= 0) return toast.warning(m === 'credit' ? 'No credit-allowed amount left on this bill' : 'Nothing left to pay');
-    if ((m === 'gift_card' || m === 'store_credit') && !reference.trim()) return toast.warning('Enter the voucher code');
-    setRows((rs) => [...rs, { id: crypto.randomUUID(), method: m, amount: amt, reference: m === 'gift_card' || m === 'store_credit' ? undefined : reference.trim() || undefined, giftCardCode: m === 'gift_card' || m === 'store_credit' ? reference.trim() : undefined }]);
+    setRows((rs) => [...rs, { id: crypto.randomUUID(), method: m, amount: amt, reference: reference.trim() || undefined }]);
     setReference('');
   };
 
@@ -118,7 +116,7 @@ export function PaymentModal({ sessionId }: { sessionId: string }) {
     }
     const nonCashT = payRows.filter((r) => r.method !== 'cash').reduce((a, r) => a + r.amount, 0);
     const payments: PaymentInput[] = payRows.map((r) =>
-      r.method === 'cash' ? { method: 'cash', amount: r.amount, tendered: r.amount } : { method: r.method, amount: r.amount, reference: r.reference, giftCardCode: r.giftCardCode },
+      r.method === 'cash' ? { method: 'cash', amount: r.amount, tendered: r.amount } : { method: r.method, amount: r.amount, reference: r.reference },
     );
     if (nonCashT > due) return toast.error('Non-cash payments are more than the bill');
     setSubmitting(true);
@@ -190,7 +188,7 @@ export function PaymentModal({ sessionId }: { sessionId: string }) {
       }
       if (typing || e.ctrlKey || e.altKey) return;
       const k = e.key.toUpperCase();
-      const m = (Object.keys(META) as PaymentMethod[]).find((x) => META[x].key === k && enabled.some((en) => en.method === x));
+      const m = (Object.keys(META) as PaymentMethod[]).find((x) => META[x]?.key === k && enabled.some((en) => en.method === x));
       if (m) {
         e.preventDefault();
         selectMethod(m);
@@ -226,9 +224,9 @@ export function PaymentModal({ sessionId }: { sessionId: string }) {
             </div>
             {quote.data && quote.data.rounding !== 0 && <p className="mt-2 text-right text-[12px] text-muted">Includes cash rounding {formatMoney(quote.data.rounding)}</p>}
 
-            <div className="mt-5 grid grid-cols-4 gap-2">
+            <div className="mt-5 grid grid-cols-3 gap-2">
               {enabled.map(({ method: m }) => {
-                const Icon = META[m].icon;
+                const Icon = META[m]?.icon ?? Wallet;
                 return (
                   <button
                     key={m}
@@ -238,8 +236,24 @@ export function PaymentModal({ sessionId }: { sessionId: string }) {
                     <Icon className="h-5 w-5" />
                     <span>
                       {t(`pay.${m}`)}
-                      {META[m].key && <span className="ml-1 text-[10px] opacity-60">{META[m].key}</span>}
+                      {META[m]?.key && <span className="ml-1 text-[10px] opacity-60">{META[m]?.key}</span>}
                     </span>
+                  </button>
+                );
+              })}
+              {SOON_METHODS.map((m) => {
+                const Icon = META[m]?.icon ?? Wallet;
+                return (
+                  <button
+                    key={m}
+                    type="button"
+                    disabled
+                    title="Available in a future update"
+                    className="flex h-16 cursor-not-allowed flex-col items-center justify-center gap-0.5 rounded-xl border border-dashed border-line bg-card text-sm font-medium text-muted opacity-60"
+                  >
+                    <Icon className="h-5 w-5" />
+                    <span>{t(`pay.${m}`)}</span>
+                    <span className="text-[10px] uppercase tracking-wide">Coming soon</span>
                   </button>
                 );
               })}
@@ -270,9 +284,7 @@ export function PaymentModal({ sessionId }: { sessionId: string }) {
                     }
                   }}
                 />
-                {(method === 'card' || method === 'qr' || method === 'bank' || method === 'gift_card' || method === 'store_credit') && (
-                  <Input value={reference} onChange={(e) => setReference(e.target.value)} placeholder={method === 'gift_card' || method === 'store_credit' ? 'Voucher code' : t('pay.reference')} />
-                )}
+                {method === 'card' && <Input value={reference} onChange={(e) => setReference(e.target.value)} placeholder={t('pay.reference')} />}
                 {method === 'cash' && remaining > 0 && (
                   <div className="flex flex-wrap gap-2">
                     {quickTenders(remaining).map((amt, i) => (
@@ -300,7 +312,7 @@ export function PaymentModal({ sessionId }: { sessionId: string }) {
                   <div key={r.id} className="flex items-center gap-3 border-b border-line/70 px-4 py-3">
                     <span className="flex-1">
                       <span className="block text-sm font-medium">{t(`pay.${r.method}`)}</span>
-                      {(r.reference || r.giftCardCode) && <span className="block text-[12px] text-muted">{r.reference ?? r.giftCardCode}</span>}
+                      {r.reference && <span className="block text-[12px] text-muted">{r.reference}</span>}
                     </span>
                     <span className="font-semibold tabular-nums">{formatMoney(r.amount)}</span>
                     <button onClick={() => setRows((rs) => rs.filter((x) => x.id !== r.id))} className="rounded-lg p-1.5 text-muted transition-colors hover:bg-danger-tint hover:text-danger" aria-label="Remove payment">

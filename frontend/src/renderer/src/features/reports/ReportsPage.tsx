@@ -10,16 +10,14 @@ import { reportsApi, type SalesReport } from '@renderer/api/reports';
 import { brandsApi, categoriesApi } from '@renderer/api/catalog';
 import { purchasesApi, usersApi } from '@renderer/api/backoffice';
 import { errorMessage } from '@renderer/api/client';
-import { useConnectionStore } from '@renderer/stores/connectionStore';
 import { useCan } from '@renderer/stores/authStore';
 import { toast } from '@renderer/stores/toastStore';
 import { formatMoney } from '@renderer/lib/money';
 import { fmtDateTime, fmtPct, ymd } from '@renderer/lib/format';
 import { tableDocHtml } from '../receipts/templates';
 import { printDocument, saveAsPdf, saveFile } from '../receipts/print';
-import { HomePage } from '../dashboard/HomePage';
 
-type TabKey = 'dashboard' | 'sales' | 'inventory' | 'payments' | 'credit' | 'register-closures' | 'gift-cards' | 'tax' | 'profit-loss' | 'audit-log';
+type TabKey = 'sales' | 'inventory' | 'payments' | 'credit' | 'register-closures' | 'tax' | 'profit-loss' | 'audit-log';
 
 const PRESETS = {
   today: () => ({ from: ymd(), to: ymd() }),
@@ -31,16 +29,13 @@ const PRESETS = {
 
 export function ReportsPage() {
   const viewAll = useCan('reports.view_all');
-  const warnings = useConnectionStore((s) => s.health?.warnings.length ?? 0);
-  const [tab, setTab] = useState<TabKey>(viewAll ? 'dashboard' : 'sales');
+  const [tab, setTab] = useState<TabKey>('sales');
   const all: { value: TabKey; label: string; badge?: number | null }[] = [
-    { value: 'dashboard', label: 'Retail Dashboard', badge: warnings || null },
     { value: 'sales', label: 'Sales Report' },
     { value: 'inventory', label: 'Inventory Report' },
     { value: 'payments', label: 'Payment Report' },
     { value: 'credit', label: 'Credit Report' },
     { value: 'register-closures', label: 'Register Closures' },
-    { value: 'gift-cards', label: 'Gift Card Report' },
     { value: 'tax', label: 'Tax Report' },
     { value: 'profit-loss', label: 'Profit & Loss' },
     { value: 'audit-log', label: 'Audit Log' },
@@ -52,7 +47,7 @@ export function ReportsPage() {
         <h1 className="mb-5 text-[30px] font-bold tracking-tight">Reports</h1>
         <Tabs items={items} value={tab} onChange={setTab} />
       </div>
-      {tab === 'dashboard' ? <HomePage /> : <Page>{tab === 'sales' ? <SalesReportView /> : <GenericReport name={tab} />}</Page>}
+      <Page>{tab === 'sales' ? <SalesReportView /> : <GenericReport name={tab} />}</Page>
     </div>
   );
 }
@@ -313,7 +308,6 @@ const REPORT_TITLES: Record<string, string> = {
   payments: 'Payment report',
   credit: 'Credit report',
   'register-closures': 'Register closures',
-  'gift-cards': 'Gift card report',
   tax: 'Tax report',
   'profit-loss': 'Profit & loss',
   'audit-log': 'Audit log',

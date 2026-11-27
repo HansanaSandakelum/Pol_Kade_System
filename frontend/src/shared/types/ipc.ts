@@ -81,6 +81,8 @@ export interface PosBridge {
   app: {
     version(): Promise<string>;
     toggleFullscreen(): void;
+    /** turn the main window's full screen on or off (sell page till mode) */
+    setFullscreen(on: boolean): void;
     quit(): void;
     openExternal(url: string): void;
     logError(message: string, stack?: string): void;
@@ -108,6 +110,7 @@ export const IPC = {
   configAll: 'config:all',
   appVersion: 'app:version',
   appFullscreen: 'app:fullscreen',
+  appSetFullscreen: 'app:setFullscreen',
   appQuit: 'app:quit',
   appOpenExternal: 'app:openExternal',
   appLogError: 'app:logError',

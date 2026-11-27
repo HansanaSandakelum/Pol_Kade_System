@@ -28,6 +28,7 @@ const pos: PosBridge = {
   app: {
     version: () => ipcRenderer.invoke(IPC.appVersion),
     toggleFullscreen: () => ipcRenderer.send(IPC.appFullscreen),
+    setFullscreen: (on) => ipcRenderer.send(IPC.appSetFullscreen, on === true),
     quit: () => ipcRenderer.send(IPC.appQuit),
     openExternal: (url) => ipcRenderer.send(IPC.appOpenExternal, url),
     logError: (message, stack) => ipcRenderer.send(IPC.appLogError, message, stack),

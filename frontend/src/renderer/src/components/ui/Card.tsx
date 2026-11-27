@@ -2,6 +2,7 @@ import type { ReactNode } from 'react';
 import { Loader2, Package } from 'lucide-react';
 import { cn } from '@renderer/lib/cn';
 import { getBackendUrl } from '@renderer/api/client';
+import { getMoneyFormat } from '@renderer/lib/money';
 
 export function Card({ title, actions, children, className, bodyClassName, subtitle }: {
   title?: ReactNode;
@@ -27,17 +28,44 @@ export function Card({ title, actions, children, className, bodyClassName, subti
   );
 }
 
+/** Splits "Rs.1,250.50" / "-Rs.5.00" into sign, currency symbol and number so the symbol can be set smaller. */
+function splitMoney(value: ReactNode): { sign: string; symbol: string; num: string } | null {
+  if (typeof value !== 'string') return null;
+  const { symbol } = getMoneyFormat();
+  if (!symbol) return null;
+  const m = value.match(/^([+-]?)(.*)$/);
+  if (!m || !m[2].startsWith(symbol)) return null;
+  return { sign: m[1], symbol: symbol.trim(), num: m[2].slice(symbol.length).trim() };
+}
+
 export function KpiStat({ label, value, delta, tone }: { label: string; value: ReactNode; delta?: ReactNode; tone?: 'up' | 'down' | 'neutral' }) {
-  // Long amounts (Rs.1,234,567.89) step down in size instead of wrapping mid-number.
-  const len = typeof value === 'string' ? value.length : 0;
-  const size = len >= 15 ? 'text-[18px]' : len >= 13 ? 'text-[21px]' : len >= 12 ? 'text-[24px]' : 'text-[28px]';
+  const money = splitMoney(value);
+  const text = typeof value === 'string' || typeof value === 'number' ? String(value) : undefined;
+  // Long values get a bit smaller, and the size also follows the card's own width (container query),
+  // so a number never gets cut off ("Rs.12,3…") in narrow 3- or 4-column grids.
+  const len = text?.length ?? 0;
+  const max = len >= 14 ? 24 : len >= 11 ? 26 : 30;
   return (
-    <div className="min-w-0 rounded-panel bg-card p-5">
-      <p className="text-[13px] text-muted">{label}</p>
-      <p className={cn('mt-2 truncate pb-1 font-normal leading-tight tracking-tight text-ink tabular-nums', size)} title={typeof value === 'string' ? value : undefined}>
-        {value}
+    <div className="flex min-w-0 flex-col rounded-panel bg-card p-5 [container-type:inline-size]">
+      <p className="truncate text-[13px] leading-5 text-muted" title={label}>
+        {label}
       </p>
-      {delta && <p className={cn('mt-2 text-[13px]', tone === 'down' ? 'text-danger' : tone === 'up' ? 'text-success' : 'text-muted')}>{delta}</p>}
+      <p
+        className="mt-1.5 overflow-hidden text-ellipsis whitespace-nowrap font-medium leading-tight tracking-tight text-ink tabular-nums"
+        style={{ fontSize: `clamp(17px, ${len ? Math.min(14, 150 / len) : 14}cqi, ${max}px)` }}
+        title={text}
+      >
+        {money ? (
+          <>
+            {money.sign}
+            <span className="mr-[0.15em] text-[0.6em] font-normal text-muted">{money.symbol}</span>
+            {money.num}
+          </>
+        ) : (
+          value
+        )}
+      </p>
+      {delta && <p className={cn('mt-auto pt-2 text-[13px] leading-5', tone === 'down' ? 'text-danger' : tone === 'up' ? 'text-success' : 'text-muted')}>{delta}</p>}
     </div>
   );
 }

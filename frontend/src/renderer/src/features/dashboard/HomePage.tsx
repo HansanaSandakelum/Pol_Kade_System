@@ -1,7 +1,8 @@
 import { useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { useQuery } from '@tanstack/react-query';
-import { ArrowRight, ShoppingCart } from 'lucide-react';
+import { AlertTriangle, ArrowRight, ShoppingCart } from 'lucide-react';
+import { useConnectionStore } from '@renderer/stores/connectionStore';
 import { Page } from '@renderer/components/layout/AppShell';
 import { AreaLineChart, Badge, Button, Card, EmptyState, KpiStat, PageHeader, SegmentedControl, Spinner } from '@renderer/components/ui';
 import { reportsApi, type Period } from '@renderer/api/reports';
@@ -18,6 +19,41 @@ export function HomePage() {
 }
 
 const PERIOD_WORD: Record<Period, string> = { today: 'Today', week: 'This week', month: 'This month' };
+
+const WARNING_TEXT: Record<string, { title: string; text: string; action?: { label: string; to: string } }> = {
+  BACKUP_STALE: {
+    title: 'No backup in the last 36 hours',
+    text: 'If this PC fails, sales since the last backup are lost. Make a backup now.',
+    action: { label: 'Back up now', to: '/setup' },
+  },
+};
+
+/** Health warnings from the server (e.g. backup is stale), explained in plain words. */
+function SystemWarnings() {
+  const warnings = useConnectionStore((s) => s.health?.warnings ?? []);
+  if (!warnings.length) return null;
+  return (
+    <div className="mb-5 space-y-2">
+      {warnings.map((w) => {
+        const info = WARNING_TEXT[w] ?? { title: w.replace(/_/g, ' ').toLowerCase(), text: 'Check Setup.' };
+        return (
+          <div key={w} className="flex items-center gap-3 rounded-card bg-warning-tint px-4 py-3 text-sm">
+            <AlertTriangle className="h-5 w-5 shrink-0 text-warning" />
+            <div className="min-w-0 flex-1">
+              <p className="font-medium text-ink">{info.title}</p>
+              <p className="text-muted">{info.text}</p>
+            </div>
+            {info.action && (
+              <Link to={info.action.to} className="shrink-0 rounded-full bg-card px-3.5 py-1.5 text-[13px] font-medium text-ink hover:bg-raised">
+                {info.action.label}
+              </Link>
+            )}
+          </div>
+        );
+      })}
+    </div>
+  );
+}
 
 function OwnerDashboard() {
   const [period, setPeriod] = useState<Period>('month');
@@ -41,6 +77,7 @@ function OwnerDashboard() {
           />
         }
       />
+      <SystemWarnings />
       {!data ? (
         <Spinner />
       ) : (
@@ -64,7 +101,7 @@ function OwnerDashboard() {
               <KpiStat label="Gross profit" value={formatMoney(data.grossProfit)} delta={data.totalSales ? `${((data.grossProfit / data.totalSales) * 100).toFixed(1)}% margin` : undefined} />
               <div className="col-span-2 min-w-0 rounded-panel bg-card p-5">
                 <div className="flex items-center justify-between">
-                  <p className="text-label font-medium text-muted">Sales target</p>
+                  <p className="text-[13px] text-muted">Sales target</p>
                   <Link to="/setup" className="text-[12px] font-medium text-accent">
                     {data.targets.target ? 'Change target' : 'Set a target'}
                   </Link>

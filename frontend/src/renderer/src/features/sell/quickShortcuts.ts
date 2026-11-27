@@ -25,7 +25,7 @@ export const SELL_SHORTCUTS: SellShortcut[] = [
   { keys: 'Enter', label: 'Empty search box → jump to cash', group: 'Payment' },
   { keys: 'F8', label: 'Cash — type cash received', group: 'Payment', primary: true, hint: 'Cash' },
   { keys: 'F9', label: 'Card — balance on card', group: 'Payment', primary: true, hint: 'Card' },
-  { keys: 'F7', label: 'Other / split payment (credit, QR, gift card…)', group: 'Payment', primary: true, hint: 'Other pay' },
+  { keys: 'F7', label: 'Split payment (cash + card + credit)', group: 'Payment', primary: true, hint: 'Other pay' },
   { keys: 'F10', label: 'Complete sale & print', group: 'Payment', primary: true, hint: 'Complete' },
   { keys: 'Ctrl+Enter', label: 'Complete sale & print', group: 'Payment' },
 
@@ -36,5 +36,6 @@ export const SELL_SHORTCUTS: SellShortcut[] = [
   { keys: 'Ctrl+F', label: 'Price check', group: 'Other' },
   { keys: 'Ctrl+B', label: 'Returns / refund', group: 'Other' },
   { keys: 'Ctrl+H', label: 'Shift sales history', group: 'Other' },
+  { keys: 'Ctrl+Shift+F', label: 'Full-screen till mode on / off', group: 'Other' },
   { keys: 'F1', label: 'Show this shortcut list', group: 'Other', primary: true, hint: 'Help' },
 ];

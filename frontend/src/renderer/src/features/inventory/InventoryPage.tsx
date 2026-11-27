@@ -561,7 +561,7 @@ function MovementsTab() {
               </button>
             </div>
           ) : (
-            <ProductPicker placeholder="All products — pick one to filter" onPick={(p) => setProductId(p.id)} />
+            <ProductPicker browse={false} placeholder="All products — pick one to filter" onPick={(p) => setProductId(p.id)} />
           )}
         </FilterItem>
         <FilterItem label="Type">
