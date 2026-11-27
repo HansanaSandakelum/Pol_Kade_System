@@ -84,9 +84,11 @@ src/renderer/src/
 - **Never lose a sale.** The cart is persisted locally. Held bills are stored on the server.
   Each checkout has a `clientSaleId`, so pressing *Complete* again after a network error
   never charges twice.
-- **Shortcuts** (press `?` to see them): F1 search, F2 qty, F3 customer, F4 line discount,
-  F5 hold, F6 recall, F7 price check, F8 returns, F9 cart discount, F10 reprint,
-  F12/Space pay, Ctrl+Del void bill, ↑/↓, +/−, Del. In payment: C, D, K, Q, Enter.
+- **Shortcuts** (press F1 or `?` to see them): F2 item list, F3 customer, F4 qty/price,
+  F5 line discount, F6 bill discount, F7 split payment, F8 cash, F9 card, F10 complete,
+  F11 hold, F12 recall, Ctrl+Del void bill, Ctrl+P reprint, Ctrl+F price check,
+  Ctrl+B returns, Ctrl+H shift sales, Ctrl+M misc item, Ctrl+Shift+F full-screen till mode,
+  ↑/↓, +/−, Del. In the payment popup: C cash, D card, K credit, Enter.
 - i18n keys cover the cashier-facing screens (login, sell, payment, register). Back-office
   pages are English text for now.
 
