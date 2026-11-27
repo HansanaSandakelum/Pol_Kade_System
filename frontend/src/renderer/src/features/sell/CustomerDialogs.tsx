@@ -82,7 +82,7 @@ export function CustomerDialog() {
               Quick credit
             </Button>
           </div>
-          <div className="mt-4 divide-y divide-line rounded-card border border-line bg-card">
+          <div className="mt-4 divide-y divide-line rounded-panel bg-card">
             <button onMouseEnter={() => setHi(0)} onClick={() => (setCustomer(null), close())} className={cn('flex w-full items-center px-4 py-3 text-left hover:bg-zebra', hi === 0 && 'bg-accent-tint')}>
               <span className="font-medium">Walk-in Customer</span>
             </button>

@@ -290,8 +290,8 @@ export function PaymentModal({ sessionId }: { sessionId: string }) {
             </div>
           </div>
 
-          <div className="flex min-h-0 flex-col rounded-card border border-line bg-card">
-            <p className="border-b border-line px-4 py-3 text-label uppercase text-muted">Payments</p>
+          <div className="flex min-h-0 flex-col rounded-panel bg-card">
+            <p className="border-b border-line px-4 py-3 text-label text-muted">Payments</p>
             <div className="min-h-0 flex-1 overflow-y-auto">
               {rows.length === 0 ? (
                 <p className="p-6 text-center text-sm text-muted">Pick a method and add an amount, or press Enter to pay the rest with {t(`pay.${method}`)}.</p>
@@ -327,7 +327,7 @@ export function PaymentModal({ sessionId }: { sessionId: string }) {
 function Big({ label, value, tone }: { label: string; value: string; tone?: 'warn' | 'ok' | 'change' }) {
   return (
     <div className={cn('rounded-card border p-4', tone === 'change' ? 'border-accent/60 bg-accent-tint' : 'border-line bg-card')}>
-      <p className="text-label uppercase text-muted">{label}</p>
+      <p className="text-label text-muted">{label}</p>
       <p className={cn('mt-1 font-bold leading-none tracking-tight tabular-nums', tone === 'change' ? 'text-[44px] text-ink' : 'text-[32px]', tone === 'warn' && 'text-warning', tone === 'ok' && 'text-success')}>{value}</p>
     </div>
   );

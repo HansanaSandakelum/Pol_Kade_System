@@ -22,13 +22,13 @@ export function Numpad({ value, onChange, decimals = 2, onEnter, className }: { 
           key={k}
           type="button"
           onClick={() => press(k)}
-          className="flex h-14 items-center justify-center rounded-xl border border-line bg-card text-xl font-semibold text-ink transition-colors hover:bg-raised active:bg-accent-tint"
+          className="flex h-14 items-center justify-center rounded-2xl bg-raised text-xl font-medium text-ink transition-colors hover:bg-ink/[0.08] active:bg-accent-soft"
         >
           {k === 'back' ? <Delete className="h-5 w-5" /> : k === 'clear' ? 'C' : k}
         </button>
       ))}
       {onEnter && (
-        <button type="button" onClick={onEnter} className="col-span-3 h-14 rounded-xl bg-accent text-lg font-semibold text-accent-ink active:bg-accent-dark">
+        <button type="button" onClick={onEnter} className="col-span-3 h-14 rounded-2xl bg-primary text-lg font-medium text-primary-ink active:bg-primary/85">
           Enter
         </button>
       )}

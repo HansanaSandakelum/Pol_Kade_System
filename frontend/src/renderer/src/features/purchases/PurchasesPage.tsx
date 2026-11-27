@@ -162,7 +162,7 @@ function SupplierDrawer({ id, onClose, onEdit }: { id: string; onClose: () => vo
             </Button>
           </div>
           <div>
-            <h4 className="mb-2 text-label font-semibold uppercase text-muted">Unpaid GRNs</h4>
+            <h4 className="mb-2 text-label font-semibold text-muted">Unpaid GRNs</h4>
             <table className="w-full text-sm">
               <tbody>
                 {d.openGrns.map((g) => (
@@ -181,7 +181,7 @@ function SupplierDrawer({ id, onClose, onEdit }: { id: string; onClose: () => vo
             </table>
           </div>
           <div>
-            <h4 className="mb-2 text-label font-semibold uppercase text-muted">Ledger</h4>
+            <h4 className="mb-2 text-label font-semibold text-muted">Ledger</h4>
             <table className="w-full text-sm">
               <tbody>
                 {d.entries
@@ -351,7 +351,7 @@ function LinesEditor({ lines, setLines }: { lines: PoLine[]; setLines: (fn: (l: 
   return (
     <table className="mt-4 w-full text-sm">
       <thead>
-        <tr className="text-label uppercase text-muted">
+        <tr className="text-label text-muted">
           <th className="py-2 text-left">Product</th>
           <th className="w-32 text-right">Qty</th>
           <th className="w-40 text-right">Unit cost</th>
@@ -432,7 +432,7 @@ function PoDrawer({ id, onClose, onReceive, onChanged }: { id: string; onClose: 
           </div>
           <table className="w-full text-sm">
             <thead>
-              <tr className="text-label uppercase text-muted">
+              <tr className="text-label text-muted">
                 <th className="py-2 text-left">Product</th>
                 <th className="text-right">Ordered</th>
                 <th className="text-right">Received</th>
@@ -571,7 +571,7 @@ function GrnDialog({ po, onClose }: { po: PurchaseOrder | null; onClose: () => v
       ) : (
         <table className="mt-4 w-full text-sm">
           <thead>
-            <tr className="text-label uppercase text-muted">
+            <tr className="text-label text-muted">
               <th className="py-2 text-left">Product</th>
               <th className="w-24 text-right">Qty</th>
               <th className="w-20 text-right">Free</th>

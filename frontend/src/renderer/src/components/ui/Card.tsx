@@ -12,11 +12,11 @@ export function Card({ title, actions, children, className, bodyClassName, subti
   bodyClassName?: string;
 }) {
   return (
-    <section className={cn('rounded-card border border-line bg-card', className)}>
+    <section className={cn('rounded-panel bg-card', className)}>
       {(title || actions) && (
-        <header className="flex items-start justify-between gap-3 px-5 pb-2 pt-4">
+        <header className="flex items-start justify-between gap-3 px-5 pb-2 pt-5">
           <div className="min-w-0">
-            {title && <h3 className="text-[15px] font-semibold leading-snug text-ink">{title}</h3>}
+            {title && <h3 className="text-[15px] font-medium leading-snug text-ink">{title}</h3>}
             {subtitle && <p className="mt-0.5 text-[13px] text-muted">{subtitle}</p>}
           </div>
           {actions && <div className="flex shrink-0 items-center gap-2">{actions}</div>}
@@ -32,9 +32,9 @@ export function KpiStat({ label, value, delta, tone }: { label: string; value: R
   const len = typeof value === 'string' ? value.length : 0;
   const size = len >= 15 ? 'text-[18px]' : len >= 13 ? 'text-[21px]' : len >= 12 ? 'text-[24px]' : 'text-[28px]';
   return (
-    <div className="min-w-0 rounded-card border border-line bg-card p-5">
-      <p className="text-label font-medium uppercase text-muted">{label}</p>
-      <p className={cn('mt-2 truncate pb-1 font-semibold leading-tight tracking-tight text-ink tabular-nums', size)} title={typeof value === 'string' ? value : undefined}>
+    <div className="min-w-0 rounded-panel bg-card p-5">
+      <p className="text-[13px] text-muted">{label}</p>
+      <p className={cn('mt-2 truncate pb-1 font-normal leading-tight tracking-tight text-ink tabular-nums', size)} title={typeof value === 'string' ? value : undefined}>
         {value}
       </p>
       {delta && <p className={cn('mt-2 text-[13px]', tone === 'down' ? 'text-danger' : tone === 'up' ? 'text-success' : 'text-muted')}>{delta}</p>}
@@ -44,17 +44,17 @@ export function KpiStat({ label, value, delta, tone }: { label: string; value: R
 
 const badgeTones = {
   lime: 'bg-accent text-accent-ink',
-  olive: 'bg-accent-tint text-accent-dark',
-  grey: 'bg-ink/[0.08] text-muted',
+  olive: 'bg-accent-soft text-accent-dark',
+  grey: 'bg-ink/[0.07] text-muted',
   red: 'bg-danger-tint text-danger',
   amber: 'bg-warning-tint text-warning',
   green: 'bg-success-tint text-success',
-  dark: 'bg-ink text-panel',
+  dark: 'bg-ink text-card',
 };
 export type BadgeTone = keyof typeof badgeTones;
 
 export function Badge({ tone = 'grey', children, className }: { tone?: BadgeTone; children: ReactNode; className?: string }) {
-  return <span className={cn('inline-flex items-center whitespace-nowrap rounded-full px-2 py-0.5 text-[11px] font-semibold', badgeTones[tone], className)}>{children}</span>;
+  return <span className={cn('inline-flex items-center whitespace-nowrap rounded-full px-2.5 py-0.5 text-[11px] font-medium', badgeTones[tone], className)}>{children}</span>;
 }
 
 const statusMap: Record<string, { tone: BadgeTone; label: string }> = {
@@ -94,8 +94,8 @@ export function StatusPill({ status }: { status: string }) {
 export function EmptyState({ icon, title, description, action }: { icon?: ReactNode; title: string; description?: string; action?: ReactNode }) {
   return (
     <div className="flex flex-col items-center justify-center px-6 py-14 text-center">
-      <div className="mb-3 rounded-full bg-ink/5 p-3 text-muted">{icon ?? <Package className="h-6 w-6" />}</div>
-      <p className="text-[15px] font-semibold text-ink">{title}</p>
+      <div className="mb-3 rounded-2xl bg-raised p-3.5 text-muted">{icon ?? <Package className="h-6 w-6" />}</div>
+      <p className="text-[15px] font-medium text-ink">{title}</p>
       {description && <p className="mt-1 max-w-sm text-sm text-muted">{description}</p>}
       {action && <div className="mt-4">{action}</div>}
     </div>
@@ -119,7 +119,7 @@ export function Spinner({ className, label }: { className?: string; label?: stri
 export function ProductThumb({ url, size = 40, className }: { url?: string | null; size?: number; className?: string }) {
   const src = url ? (url.startsWith('http') ? url : `${getBackendUrl()}${url}`) : null;
   return (
-    <div className={cn('flex shrink-0 items-center justify-center overflow-hidden rounded-xl bg-ink/[0.06] text-muted/70', className)} style={{ width: size, height: size }}>
+    <div className={cn('flex shrink-0 items-center justify-center overflow-hidden rounded-xl bg-raised text-muted/70', className)} style={{ width: size, height: size }}>
       {src ? <img src={src} alt="" className="h-full w-full object-cover" loading="lazy" /> : <Package style={{ width: size * 0.45, height: size * 0.45 }} />}
     </div>
   );
@@ -127,9 +127,9 @@ export function ProductThumb({ url, size = 40, className }: { url?: string | nul
 
 export function PageHeader({ title, subtitle, actions }: { title: ReactNode; subtitle?: ReactNode; actions?: ReactNode }) {
   return (
-    <div className="mb-6 flex flex-wrap items-end justify-between gap-4">
+    <div className="mb-5 flex flex-wrap items-end justify-between gap-4">
       <div className="min-w-0">
-        <h1 className="text-[28px] font-bold leading-tight tracking-tight text-ink">{title}</h1>
+        <h1 className="text-[28px] font-normal leading-tight tracking-tight text-ink">{title}</h1>
         {subtitle && <p className="mt-1 text-sm text-muted">{subtitle}</p>}
       </div>
       {actions && <div className="flex flex-wrap items-center gap-2">{actions}</div>}

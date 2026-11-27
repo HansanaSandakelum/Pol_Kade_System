@@ -665,7 +665,7 @@ function RoleDialog({ role, onClose, onDone }: { role: Role | null; onClose: () 
       <div className="mt-4 grid grid-cols-2 gap-5">
         {PERMISSION_GROUPS.map((g) => (
           <div key={g.title}>
-            <p className="mb-2 text-label font-semibold uppercase text-muted">{g.title}</p>
+            <p className="mb-2 text-label font-semibold text-muted">{g.title}</p>
             {g.items.map((p) => (
               <div key={p} className="py-0.5">
                 <Checkbox checked={perms.has(p)} onChange={(v) => setPerms((s) => { const n = new Set(s); if (v) n.add(p); else n.delete(p); return n; })} label={<span className="font-mono text-[12px]">{p}</span>} />

@@ -6,8 +6,8 @@ export function Kbd({ children, dark, className }: { children: ReactNode; dark?:
   return (
     <kbd
       className={cn(
-        'rounded border px-1.5 py-0.5 font-mono text-[11px] font-semibold leading-none',
-        dark ? 'border-current bg-transparent text-current opacity-60' : 'border-line bg-card text-muted',
+        'inline-block rounded-full border px-2 py-[3px] font-sans text-[10.5px] font-medium leading-none',
+        dark ? 'border-current bg-transparent text-current opacity-60' : 'border-line bg-raised text-muted',
         className,
       )}
     >

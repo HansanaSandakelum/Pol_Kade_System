@@ -8,7 +8,7 @@ interface UiState {
   toggleSidebar(): void;
   shortcutsOpen: boolean;
   setShortcutsOpen(v: boolean): void;
-  /** per-PC colour theme; dark is the default */
+  /** per-PC colour theme; light is the default */
   theme: Theme;
   setTheme(t: Theme): void;
 }
@@ -20,10 +20,19 @@ export const useUiStore = create<UiState>()(
       toggleSidebar: () => set({ sidebarCollapsed: !get().sidebarCollapsed }),
       shortcutsOpen: false,
       setShortcutsOpen: (v) => set({ shortcutsOpen: v }),
-      theme: 'dark',
+      theme: 'light',
       setTheme: (theme) => set({ theme }),
     }),
-    { name: 'gpos.ui', partialize: (s) => ({ sidebarCollapsed: s.sidebarCollapsed, theme: s.theme }) },
+    {
+      name: 'gpos.ui',
+      partialize: (s) => ({ sidebarCollapsed: s.sidebarCollapsed, theme: s.theme }),
+      // v1: new light design — tills that only had the old dark default move to light once.
+      version: 1,
+      migrate: (persisted) => {
+        const old = (persisted ?? {}) as { sidebarCollapsed?: boolean };
+        return { sidebarCollapsed: old.sidebarCollapsed ?? false, theme: 'light' as Theme };
+      },
+    },
   ),
 );
 

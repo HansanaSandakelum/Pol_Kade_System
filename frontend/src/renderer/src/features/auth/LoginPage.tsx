@@ -8,7 +8,6 @@ import { ApiError, errorMessage } from '@renderer/api/client';
 import { useAuthStore } from '@renderer/stores/authStore';
 import { useConfigStore } from '@renderer/stores/configStore';
 import { initials } from '@renderer/lib/format';
-import { PASTEL_INK, pastelFor } from '@renderer/lib/categoryStyle';
 import type { LoginTile } from '@renderer/types/api';
 
 export function LoginPage() {
@@ -20,18 +19,18 @@ export function LoginPage() {
   const [mode, setMode] = useState<'pin' | 'password'>('pin');
 
   return (
-    <div className="flex h-screen w-screen bg-sidebar">
-      <div className="flex w-[420px] shrink-0 flex-col justify-between p-10 text-sidebar-text">
+    <div className="flex h-screen w-screen gap-4 bg-canvas p-4">
+      <div className="flex w-[400px] shrink-0 flex-col justify-between rounded-panel bg-sidebar p-10 text-sidebar-text">
         <div>
           <div className="flex h-12 w-12 items-center justify-center rounded-2xl bg-accent text-accent-ink">
             <ShoppingBasket className="h-6 w-6" />
           </div>
-          <h1 className="mt-8 text-[32px] font-bold leading-tight tracking-tight text-white">GrocerEase POS</h1>
+          <h1 className="mt-8 text-[32px] font-normal leading-tight tracking-tight text-sidebar-text">GrocerEase POS</h1>
           <p className="mt-2 text-sidebar-muted">Register {registerCode}</p>
         </div>
         <p className="text-[12px] text-sidebar-muted">Offline · all data stays on this PC</p>
       </div>
-      <div className="m-2 flex flex-1 items-center justify-center overflow-y-auto rounded-panel border border-line/70 bg-panel p-10">
+      <div className="flex flex-1 items-center justify-center overflow-y-auto rounded-panel bg-card p-10">
         <div className="w-full max-w-[560px]">
           {reason === 'expired' && <p className="mb-4 rounded-xl bg-warning-tint px-4 py-2 text-sm text-warning">{t('auth.expired')}</p>}
           {mode === 'password' ? (
@@ -40,23 +39,22 @@ export function LoginPage() {
             <PinForm tile={selected} registerCode={registerCode} onBack={() => setSelected(null)} />
           ) : (
             <>
-              <h2 className="text-[28px] font-bold tracking-tight text-ink">{t('auth.whoIsSelling')}</h2>
+              <h2 className="text-[28px] font-normal tracking-tight text-ink">{t('auth.whoIsSelling')}</h2>
               <p className="mt-1 text-sm text-muted">Tap your name, then enter your PIN.</p>
               {tiles.isLoading ? (
                 <Spinner />
               ) : (
                 <div className="mt-6 grid grid-cols-3 gap-3">
-                  {(tiles.data ?? []).map((u, i) => (
+                  {(tiles.data ?? []).map((u) => (
                     <button
                       key={u.id}
                       onClick={() => setSelected(u)}
-                      style={{ background: pastelFor(i), color: PASTEL_INK }}
-                      className="flex flex-col items-start gap-6 rounded-2xl p-4 text-left transition-transform hover:-translate-y-0.5 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent focus-visible:ring-offset-2 focus-visible:ring-offset-panel"
+                      className="flex flex-col items-start gap-6 rounded-[20px] bg-raised p-4 text-left text-ink transition-[transform,background-color] hover:-translate-y-0.5 hover:bg-accent-tint focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
                     >
-                      <span className="flex h-12 w-12 items-center justify-center rounded-full bg-white/60 text-lg font-bold">{u.initials || initials(u.name)}</span>
+                      <span className="flex h-12 w-12 items-center justify-center rounded-full bg-accent-soft text-lg font-semibold text-accent-dark">{u.initials || initials(u.name)}</span>
                       <span className="min-w-0">
-                        <span className="block truncate text-[15px] font-semibold">{u.name}</span>
-                        <span className="block text-[12px] opacity-70">{u.role}</span>
+                        <span className="block truncate text-[15px] font-medium">{u.name}</span>
+                        <span className="block text-[12px] text-muted">{u.role}</span>
                       </span>
                     </button>
                   ))}
@@ -114,8 +112,8 @@ export function PinForm({ tile, registerCode, onBack, onSuccess }: { tile: { id:
         </button>
       )}
       <div className="flex flex-col items-center">
-        <span className="flex h-16 w-16 items-center justify-center rounded-full bg-accent text-xl font-bold text-accent-ink">{initials(tile.name)}</span>
-        <p className="mt-3 text-lg font-semibold text-ink">{tile.name}</p>
+        <span className="flex h-16 w-16 items-center justify-center rounded-full bg-accent-soft text-xl font-semibold text-accent-dark">{initials(tile.name)}</span>
+        <p className="mt-3 text-lg font-medium text-ink">{tile.name}</p>
         <p className="text-sm text-muted">{t('auth.enterPin')}</p>
       </div>
       <div className="my-6 flex justify-center gap-3">
@@ -158,7 +156,7 @@ function PasswordForm({ registerCode, onBack }: { registerCode: string; onBack: 
       <button type="button" onClick={onBack} className="mb-4 inline-flex items-center gap-1 text-sm text-muted hover:text-ink">
         <ArrowLeft className="h-4 w-4" /> {t('auth.usePin')}
       </button>
-      <h2 className="mb-6 text-[28px] font-bold tracking-tight text-ink">{t('auth.login')}</h2>
+      <h2 className="mb-6 text-[28px] font-normal tracking-tight text-ink">{t('auth.login')}</h2>
       <Label htmlFor="u">{t('auth.username')}</Label>
       <Input id="u" autoFocus value={username} onChange={(e) => setUsername(e.target.value)} autoComplete="username" />
       <Label htmlFor="p" className="mt-4">

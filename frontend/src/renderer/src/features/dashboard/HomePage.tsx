@@ -62,9 +62,9 @@ function OwnerDashboard() {
               <KpiStat label="Average items per sale" value={fmtQty(data.avgItemsPerSale)} />
               <KpiStat label="Transactions" value={data.transactions.toLocaleString()} />
               <KpiStat label="Gross profit" value={formatMoney(data.grossProfit)} delta={data.totalSales ? `${((data.grossProfit / data.totalSales) * 100).toFixed(1)}% margin` : undefined} />
-              <div className="col-span-2 min-w-0 rounded-card border border-line bg-card p-5">
+              <div className="col-span-2 min-w-0 rounded-panel bg-card p-5">
                 <div className="flex items-center justify-between">
-                  <p className="text-label font-medium uppercase text-muted">Sales target</p>
+                  <p className="text-label font-medium text-muted">Sales target</p>
                   <Link to="/setup" className="text-[12px] font-medium text-accent">
                     {data.targets.target ? 'Change target' : 'Set a target'}
                   </Link>
@@ -87,7 +87,7 @@ function OwnerDashboard() {
           </div>
 
           <div className="grid gap-5 md:grid-cols-2 2xl:grid-cols-4">
-            <Card title="Low stock" actions={<Link to="/inventory" className="whitespace-nowrap text-label font-semibold uppercase text-accent hover:underline">View stock</Link>}>
+            <Card title="Low stock" actions={<Link to="/inventory" className="whitespace-nowrap text-label font-semibold text-accent hover:underline">View stock</Link>}>
               {data.lowStock.length === 0 ? (
                 <p className="text-sm text-muted">Everything is above its reorder level.</p>
               ) : (
@@ -99,7 +99,7 @@ function OwnerDashboard() {
                 ))
               )}
             </Card>
-            <Card title="Expiring soon" actions={<Link to="/inventory" className="whitespace-nowrap text-label font-semibold uppercase text-accent hover:underline">View</Link>}>
+            <Card title="Expiring soon" actions={<Link to="/inventory" className="whitespace-nowrap text-label font-semibold text-accent hover:underline">View</Link>}>
               {data.expiringSoon.length === 0 ? (
                 <p className="text-sm text-muted">Nothing expiring soon.</p>
               ) : (
@@ -115,7 +115,7 @@ function OwnerDashboard() {
                 ))
               )}
             </Card>
-            <Card title="Credit outstanding" actions={<Link to="/credit" className="whitespace-nowrap text-label font-semibold uppercase text-accent hover:underline">View credit book</Link>}>
+            <Card title="Credit outstanding" actions={<Link to="/credit" className="whitespace-nowrap text-label font-semibold text-accent hover:underline">View credit book</Link>}>
               <p className="break-words text-[clamp(22px,2vw,28px)] font-semibold tabular-nums">{formatMoney(data.credit.outstanding)}</p>
               <p className="mt-1 text-sm">
                 {data.credit.overdueCount > 0 ? (
@@ -142,7 +142,7 @@ function OwnerDashboard() {
           </div>
 
           <div className="grid gap-5 lg:grid-cols-2">
-            <Card title="Transfer" subtitle="Stock waiting to be received" actions={<Link to="/inventory" className="whitespace-nowrap text-label font-semibold uppercase text-accent hover:underline">View transfer</Link>}>
+            <Card title="Transfer" subtitle="Stock waiting to be received" actions={<Link to="/inventory" className="whitespace-nowrap text-label font-semibold text-accent hover:underline">View transfer</Link>}>
               {data.pendingTransfers.length === 0 ? (
                 <p className="text-sm text-muted">No transfers on the way.</p>
               ) : (
@@ -154,7 +154,7 @@ function OwnerDashboard() {
                 ))
               )}
             </Card>
-            <Card title="Purchase orders" subtitle="Ordered or dispatched, not yet received" actions={<Link to="/purchases" className="whitespace-nowrap text-label font-semibold uppercase text-accent hover:underline">View dispatched orders</Link>}>
+            <Card title="Purchase orders" subtitle="Ordered or dispatched, not yet received" actions={<Link to="/purchases" className="whitespace-nowrap text-label font-semibold text-accent hover:underline">View dispatched orders</Link>}>
               {data.dispatchedPOs.length === 0 ? (
                 <p className="text-sm text-muted">No open purchase orders.</p>
               ) : (

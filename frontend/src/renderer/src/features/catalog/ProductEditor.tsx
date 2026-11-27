@@ -225,7 +225,7 @@ export function ProductEditor({ productId, onClose }: { productId: string | 'new
         </section>
 
         <section>
-          <h4 className="mb-3 text-label font-semibold uppercase text-muted">Prices</h4>
+          <h4 className="mb-3 text-label font-semibold text-muted">Prices</h4>
           <div className="grid grid-cols-4 gap-4">
             <Field label="Cost price" hint="Updated by GRNs (average)">
               <MoneyInput value={prices.cost} onChange={(v) => setPrices({ ...prices, cost: v })} />
@@ -244,7 +244,7 @@ export function ProductEditor({ productId, onClose }: { productId: string | 'new
 
         <section>
           <div className="mb-3 flex items-center justify-between">
-            <h4 className="text-label font-semibold uppercase text-muted">Barcodes & packs</h4>
+            <h4 className="text-label font-semibold text-muted">Barcodes & packs</h4>
             <div className="flex gap-2">
               <Button size="sm" variant="ghost" icon={<Wand2 className="h-4 w-4" />} onClick={() => setBarcodes([...barcodes, { code: internalEan13(Date.now() % 1_000_000_000), packQty: 1 }])}>
                 Generate EAN-13
@@ -275,7 +275,7 @@ export function ProductEditor({ productId, onClose }: { productId: string | 'new
 
         <section className="grid grid-cols-2 gap-6">
           <div className="space-y-3">
-            <h4 className="text-label font-semibold uppercase text-muted">Options</h4>
+            <h4 className="text-label font-semibold text-muted">Options</h4>
             <Checkbox checked={watch('soldByWeight')} onChange={(v) => reset({ ...watch(), soldByWeight: v })} label="Sold by weight (loose item)" />
             <Checkbox checked={watch('trackStock')} onChange={(v) => reset({ ...watch(), trackStock: v })} label="Track stock" />
             <Checkbox checked={watch('trackBatches')} onChange={(v) => reset({ ...watch(), trackBatches: v })} label="Track batches & expiry (FEFO)" />
@@ -284,7 +284,7 @@ export function ProductEditor({ productId, onClose }: { productId: string | 'new
             <Checkbox checked={watch('active')} onChange={(v) => reset({ ...watch(), active: v })} label="Active" />
           </div>
           <div className="space-y-3">
-            <h4 className="text-label font-semibold uppercase text-muted">Reorder & suppliers</h4>
+            <h4 className="text-label font-semibold text-muted">Reorder & suppliers</h4>
             <div className="grid grid-cols-2 gap-3">
               <Field label="Reorder level">
                 <NumberInput value={reorder.level} decimals={3} min={0} onChange={(v) => setReorder({ ...reorder, level: v })} />
@@ -303,13 +303,13 @@ export function ProductEditor({ productId, onClose }: { productId: string | 'new
 
         {p && (
           <section>
-            <h4 className="mb-2 text-label font-semibold uppercase text-muted">
+            <h4 className="mb-2 text-label font-semibold text-muted">
               Stock: {fmtQty(p.stockOnHand, p.unit?.code)} {p.lowStock && <span className="text-warning">(low)</span>}
             </h4>
             {(p.batches ?? []).length > 0 && (
               <table className="w-full text-sm">
                 <thead>
-                  <tr className="text-label uppercase text-muted">
+                  <tr className="text-label text-muted">
                     <th className="text-left">Batch</th>
                     <th className="text-left">Expiry</th>
                     <th className="text-right">Remaining</th>

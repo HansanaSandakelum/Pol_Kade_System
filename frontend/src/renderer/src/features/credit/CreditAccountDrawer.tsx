@@ -109,7 +109,7 @@ export function CreditAccountDrawer({ customerId, onClose }: { customerId: strin
             ) : (
               <table className="w-full text-sm">
                 <thead>
-                  <tr className="border-b border-line text-label uppercase text-muted">
+                  <tr className="border-b border-line text-label text-muted">
                     <th className="py-2 text-left">Bill</th>
                     <th className="text-left">Due</th>
                     <th className="text-right">Amount</th>
@@ -165,7 +165,7 @@ export function CreditAccountDrawer({ customerId, onClose }: { customerId: strin
               ) : (
                 <table className="w-full text-sm">
                   <thead>
-                    <tr className="border-b border-line text-label uppercase text-muted">
+                    <tr className="border-b border-line text-label text-muted">
                       <th className="py-2 text-left">Date</th>
                       <th className="text-left">Type</th>
                       <th className="text-left">Reference</th>

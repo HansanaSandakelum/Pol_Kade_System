@@ -328,7 +328,7 @@ export function PriceCheckDialog() {
       <Input autoFocus leading={<ScanLine className="h-4 w-4" />} value={code} onChange={(e) => setCode(e.target.value)} onKeyDown={(e) => e.key === 'Enter' && void check()} placeholder="Scan or type barcode / SKU" />
       {error && <p className="mt-4 text-sm text-danger">{error}</p>}
       {p && (
-        <div className="mt-5 flex gap-4 rounded-card border border-line bg-card p-4">
+        <div className="mt-5 flex gap-4 rounded-panel bg-card p-4">
           <ProductThumb url={p.imageUrl} size={72} />
           <div className="flex-1">
             <p className="text-lg font-semibold">{p.name}</p>

@@ -102,7 +102,7 @@ function ReturnForm({ sale, onDone }: { sale: Sale; onDone: () => void }) {
       </div>
       <table className="w-full text-sm">
         <thead>
-          <tr className="border-b border-line text-label uppercase text-muted">
+          <tr className="border-b border-line text-label text-muted">
             <th className="py-2 text-left">Item</th>
             <th className="text-right">Sold</th>
             <th className="text-right">Returned</th>

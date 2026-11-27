@@ -2,7 +2,7 @@ import { forwardRef, type ButtonHTMLAttributes, type ReactNode } from 'react';
 import { Loader2 } from 'lucide-react';
 import { cn } from '@renderer/lib/cn';
 
-type Variant = 'primary' | 'secondary' | 'ghost' | 'danger' | 'soft';
+type Variant = 'primary' | 'accent' | 'secondary' | 'ghost' | 'danger' | 'soft';
 type Size = 'sm' | 'md' | 'lg' | 'xl';
 
 export interface ButtonProps extends ButtonHTMLAttributes<HTMLButtonElement> {
@@ -15,17 +15,18 @@ export interface ButtonProps extends ButtonHTMLAttributes<HTMLButtonElement> {
 }
 
 const variants: Record<Variant, string> = {
-  primary: 'bg-accent text-accent-ink shadow-sm hover:bg-accent-dark disabled:bg-accent/40 disabled:shadow-none',
-  secondary: 'border border-line bg-card text-ink hover:border-muted/40 hover:bg-raised disabled:text-muted disabled:hover:bg-card',
+  primary: 'bg-primary text-primary-ink hover:bg-primary/85 disabled:bg-primary/30',
+  accent: 'bg-accent text-accent-ink hover:bg-accent/90 disabled:bg-accent/40',
+  secondary: 'border border-line bg-card text-ink hover:bg-raised disabled:text-muted disabled:hover:bg-card',
   ghost: 'text-ink hover:bg-ink/5 disabled:text-muted',
   danger: 'bg-danger text-danger-ink hover:bg-danger/90 disabled:bg-danger/40',
-  soft: 'border border-accent/30 bg-accent/15 text-accent hover:bg-accent/25 disabled:opacity-50',
+  soft: 'bg-accent-soft text-accent-dark hover:bg-accent-soft/70 disabled:opacity-50',
 };
 const sizes: Record<Size, string> = {
-  sm: 'h-8 px-3 text-[13px] gap-1.5',
-  md: 'h-10 px-4 text-sm gap-2',
-  lg: 'h-12 px-5 text-[15px] gap-2',
-  xl: 'h-16 px-6 text-lg gap-3',
+  sm: 'h-8 px-3.5 text-[13px] gap-1.5',
+  md: 'h-10 px-5 text-sm gap-2',
+  lg: 'h-12 px-6 text-[15px] gap-2',
+  xl: 'h-16 px-7 text-lg gap-3 rounded-[20px]',
 };
 
 export const Button = forwardRef<HTMLButtonElement, ButtonProps>(function Button(
@@ -38,7 +39,7 @@ export const Button = forwardRef<HTMLButtonElement, ButtonProps>(function Button
       type={type}
       disabled={disabled || loading}
       className={cn(
-        'inline-flex select-none items-center justify-center whitespace-nowrap rounded-xl font-semibold transition-[background-color,border-color,color,transform] active:scale-[0.98] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent focus-visible:ring-offset-2 focus-visible:ring-offset-panel disabled:cursor-not-allowed disabled:active:scale-100',
+        'inline-flex select-none items-center justify-center whitespace-nowrap rounded-full font-medium transition-[background-color,border-color,color,transform] active:scale-[0.98] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent focus-visible:ring-offset-2 focus-visible:ring-offset-canvas disabled:cursor-not-allowed disabled:active:scale-100',
         variants[variant],
         sizes[size],
         className,
@@ -47,7 +48,7 @@ export const Button = forwardRef<HTMLButtonElement, ButtonProps>(function Button
     >
       {loading ? <Loader2 className="h-4 w-4 animate-spin" /> : icon}
       {children}
-      {kbd && <kbd className="ml-1 rounded-md border border-current px-1 text-[10px] font-semibold opacity-50">{kbd}</kbd>}
+      {kbd && <kbd className="ml-1 rounded-full border border-current px-1.5 py-px text-[10px] font-medium opacity-50">{kbd}</kbd>}
     </button>
   );
 });
@@ -63,7 +64,7 @@ export const IconButton = forwardRef<HTMLButtonElement, ButtonHTMLAttributes<HTM
       type={type}
       aria-label={label}
       title={label}
-      className={cn('inline-flex items-center justify-center rounded-xl text-ink transition-colors hover:bg-ink/[0.07] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent disabled:opacity-40', s, className)}
+      className={cn('inline-flex items-center justify-center rounded-full text-ink transition-colors hover:bg-ink/[0.07] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent disabled:opacity-40', s, className)}
       {...rest}
     >
       {children}

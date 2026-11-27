@@ -393,10 +393,10 @@ function StockTakeCount({ id, onBack }: { id: string; onBack: () => void }) {
         </div>
         <Input className="w-64" value={filter} onChange={(e) => setFilter(e.target.value)} placeholder="Filter list" />
       </div>
-      <div className="overflow-hidden rounded-card border border-line bg-card">
+      <div className="overflow-hidden rounded-panel bg-card">
         <table className="w-full text-sm">
           <thead>
-            <tr className="border-b border-line text-label uppercase text-muted">
+            <tr className="border-b border-line text-label text-muted">
               <th className="px-4 py-2 text-left">Product</th>
               <th className="text-right">System qty</th>
               <th className="w-40 text-right">Counted</th>

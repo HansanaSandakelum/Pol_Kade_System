@@ -15,12 +15,12 @@ export function FilterItem({ label, children, className }: { label: string; chil
 export function FilterBar({ children, more }: { children: ReactNode; more?: ReactNode }) {
   const [open, setOpen] = useState(false);
   return (
-    <div className="rounded-card border border-line bg-card px-5 pb-3 pt-4">
+    <div className="rounded-panel bg-card px-5 pb-3 pt-4">
       <div className="flex flex-wrap items-end gap-4">{children}</div>
       {open && more && <div className="mt-4 flex flex-wrap items-end gap-4 border-t border-line pt-4">{more}</div>}
       {more && (
         <div className="mt-3 text-center">
-          <button onClick={() => setOpen(!open)} className="text-label font-semibold uppercase text-accent hover:underline">
+          <button onClick={() => setOpen(!open)} className="text-label font-medium text-accent hover:underline">
             {open ? 'Fewer filters' : 'More filters'}
           </button>
         </div>

@@ -65,7 +65,7 @@ export function OpenRegisterPanel() {
         )}
         <div className="mt-6 flex items-center justify-between border-t border-line pt-4">
           <div>
-            <p className="text-label uppercase text-muted">{t('session.openingFloat')}</p>
+            <p className="text-label text-muted">{t('session.openingFloat')}</p>
             <p className="text-[28px] font-semibold tabular-nums">{formatMoney(total)}</p>
           </div>
           <Button size="lg" loading={open.isPending} onClick={() => open.mutate()} icon={<Landmark className="h-5 w-5" />}>
@@ -145,7 +145,7 @@ export function ReportSummary({ r }: { r: SessionReport }) {
       <div className="grid gap-4 lg:grid-cols-2">
         <Card title="Payments">
           <Lines rows={r.payments.map((p) => [`${p.method} (${p.count})`, formatMoney(p.amount)])} empty="No payments" />
-          <p className="mt-4 text-label uppercase text-muted">Credit collections</p>
+          <p className="mt-4 text-label text-muted">Credit collections</p>
           <Lines rows={r.creditCollections.map((c) => [`${c.method} (${c.count})`, formatMoney(c.amount)])} empty="None" />
         </Card>
         <Card title="Cash drawer">

@@ -1,7 +1,7 @@
 /** @type {import('tailwindcss').Config} */
 // Colours are CSS variables (RGB channels) defined in src/renderer/src/index.css, so the
-// whole app switches between the dark "Cosy" theme (default) and the light theme by
-// setting data-theme on <html>. `bg-card/50` style opacity modifiers keep working.
+// whole app switches between the light theme (default) and the dark theme by setting
+// data-theme on <html>. `bg-card/50` style opacity modifiers keep working.
 const v = (name) => `rgb(var(--c-${name}) / <alpha-value>)`;
 
 module.exports = {
@@ -23,16 +23,18 @@ module.exports = {
         warning: { DEFAULT: v('warning'), tint: v('warning-tint') },
         success: { DEFAULT: v('success'), tint: v('success-tint') },
         info: { DEFAULT: v('info'), tint: v('info-tint') },
+        /** main action colour: near-black in light, blue in dark */
+        primary: { DEFAULT: v('primary'), ink: v('primary-ink') },
       },
       fontFamily: {
-        sans: ['"Inter Variable"', 'Inter', 'system-ui', 'sans-serif'],
+        sans: ['Poppins', '"Inter Variable"', 'Inter', 'system-ui', 'sans-serif'],
       },
-      borderRadius: { panel: '22px', card: '16px', tile: '14px' },
+      borderRadius: { panel: '24px', card: '18px', tile: '14px' },
       fontSize: {
-        label: ['11px', { lineHeight: '16px', letterSpacing: '0.05em' }],
+        label: ['12px', { lineHeight: '16px', letterSpacing: '0.01em' }],
       },
       boxShadow: {
-        pop: '0 12px 40px -12px rgb(0 0 0 / 0.45)',
+        pop: '0 24px 60px -24px rgb(20 18 30 / 0.35)',
       },
     },
   },

@@ -12,13 +12,13 @@ export function Toaster() {
       {toasts.map((t) => {
         const Icon = icons[t.kind];
         return (
-          <div key={t.id} className="pointer-events-auto flex items-start gap-3 rounded-2xl border border-line bg-raised p-4 shadow-pop">
+          <div key={t.id} className="pointer-events-auto flex items-start gap-3 rounded-[20px] border border-line/60 bg-card p-4 shadow-pop">
             <Icon className={cn('mt-0.5 h-5 w-5 shrink-0', tones[t.kind])} />
             <div className="min-w-0 flex-1">
-              <p className="text-sm font-semibold text-ink">{t.title}</p>
+              <p className="text-sm font-medium text-ink">{t.title}</p>
               {t.description && <p className="mt-0.5 break-words text-[13px] text-muted">{t.description}</p>}
             </div>
-            <button onClick={() => dismiss(t.id)} className="rounded-lg p-1 text-muted hover:bg-ink/10 hover:text-ink" aria-label="Dismiss">
+            <button onClick={() => dismiss(t.id)} className="rounded-full p-1 text-muted hover:bg-ink/10 hover:text-ink" aria-label="Dismiss">
               <X className="h-4 w-4" />
             </button>
           </div>

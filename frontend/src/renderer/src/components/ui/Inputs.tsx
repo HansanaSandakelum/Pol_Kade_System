@@ -5,7 +5,7 @@ import { cn } from '@renderer/lib/cn';
 import { parseMoney, toRupees } from '@renderer/lib/money';
 
 const base =
-  'w-full rounded-xl border border-line bg-card px-3 text-sm text-ink placeholder:text-muted/70 transition-colors hover:border-muted/40 focus:border-accent focus:outline-none focus:ring-2 focus:ring-accent/25 disabled:bg-zebra disabled:text-muted';
+  'w-full rounded-2xl border border-line/70 bg-raised px-4 text-sm text-ink placeholder:text-muted/70 transition-colors hover:border-line focus:border-accent focus:bg-card focus:outline-none focus:ring-4 focus:ring-accent/15 disabled:opacity-60 disabled:text-muted';
 
 export const Input = forwardRef<HTMLInputElement, InputHTMLAttributes<HTMLInputElement> & { invalid?: boolean; leading?: ReactNode }>(function Input(
   { className, invalid, leading, ...rest },
@@ -14,8 +14,8 @@ export const Input = forwardRef<HTMLInputElement, InputHTMLAttributes<HTMLInputE
   if (leading) {
     return (
       <div className="relative">
-        <span className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-muted">{leading}</span>
-        <input ref={ref} className={cn(base, 'h-10 pl-9', invalid && 'border-danger', className)} {...rest} />
+        <span className="pointer-events-none absolute left-4 top-1/2 -translate-y-1/2 text-muted">{leading}</span>
+        <input ref={ref} className={cn(base, 'h-10 pl-10', invalid && 'border-danger', className)} {...rest} />
       </div>
     );
   }
@@ -39,7 +39,7 @@ export const Select = forwardRef<HTMLSelectElement, SelectHTMLAttributes<HTMLSel
 
 export function Label({ children, htmlFor, className }: { children: ReactNode; htmlFor?: string; className?: string }) {
   return (
-    <label htmlFor={htmlFor} className={cn('mb-1.5 block text-label font-medium uppercase text-muted', className)}>
+    <label htmlFor={htmlFor} className={cn('mb-1.5 block text-label text-muted', className)}>
       {children}
     </label>
   );

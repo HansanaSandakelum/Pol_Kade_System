@@ -157,24 +157,38 @@ export const CheckoutPanel = forwardRef<CheckoutPanelHandle, Props>(function Che
   };
 
   return (
-    <div className="flex h-full min-h-0 flex-col gap-2.5 rounded-panel border border-line bg-card p-3">
-      {/* Amount due */}
-      <div className="shrink-0 rounded-card bg-ink px-4 py-3 text-canvas">
-        <div className="flex items-center justify-between text-[12px] opacity-60">
+    <div className="flex h-full min-h-0 flex-col gap-3">
+      {/* Amount due — the dark highlight card */}
+      <div className="shrink-0 rounded-panel bg-ink px-5 py-4 text-card">
+        <div className="flex items-center justify-between text-[13px] opacity-70">
           <span>Amount due</span>
           <span>
             {lines.length} line{lines.length === 1 ? '' : 's'}
           </span>
         </div>
         <div className="flex items-end justify-between gap-2">
-          <span className="text-[34px] font-bold leading-tight tracking-tight tabular-nums">{formatMoney(due)}</span>
+          <span className="text-[36px] font-normal leading-tight tracking-tight tabular-nums">{formatMoney(due)}</span>
           {ownQuote && altQuote.isFetching && <Loader2 className="mb-2 h-4 w-4 animate-spin opacity-60" />}
         </div>
+        {!empty && (
+          <div className="mt-3 flex gap-2 text-[12px]">
+            <div className="flex-1 rounded-2xl bg-[repeating-linear-gradient(135deg,rgb(var(--c-card)/0.22)_0_2px,transparent_2px_7px)] px-3 py-2">
+              <div className="opacity-70">Subtotal</div>
+              <div className="text-[13px] font-medium tabular-nums">{formatMoney(shown?.subtotal ?? estimate, { symbol: false })}</div>
+            </div>
+            <div className="flex-1 rounded-2xl bg-card px-3 py-2 text-ink">
+              <div className="text-muted">You save</div>
+              <div className={cn('text-[13px] font-semibold tabular-nums', discounts + (shown?.promoDiscountTotal ?? 0) > 0 ? 'text-success' : '')}>
+                {discounts + (shown?.promoDiscountTotal ?? 0) > 0 ? `−${formatMoney(discounts + (shown?.promoDiscountTotal ?? 0), { symbol: false })}` : '—'}
+              </div>
+            </div>
+          </div>
+        )}
       </div>
 
-      <div className="-m-1 min-h-0 flex-1 space-y-2.5 overflow-y-auto p-1">
+      <div className="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto rounded-panel bg-card p-4">
         {/* Totals */}
-        <div className="space-y-1 rounded-card bg-raised p-3 text-[13px]">
+        <div className="space-y-1 rounded-2xl bg-raised px-4 py-3 text-[13px]">
           <Row l="Subtotal" r={formatMoney(shown?.subtotal ?? estimate)} />
           {(shown?.promoDiscountTotal ?? 0) > 0 && <Row l="Promotions" r={`−${formatMoney(shown!.promoDiscountTotal)}`} tone="success" />}
           <button
@@ -189,26 +203,26 @@ export const CheckoutPanel = forwardRef<CheckoutPanelHandle, Props>(function Che
               {cartDiscount && <span className="text-ink">({cartDiscount.type === 'percent' ? `${cartDiscount.value}%` : formatMoney(cartDiscount.value)})</span>}
               <Kbd>F6</Kbd>
             </span>
-            <span className={cn('tabular-nums', discounts > 0 ? 'font-semibold text-success' : '')}>{discounts > 0 ? `−${formatMoney(discounts)}` : '—'}</span>
+            <span className={cn('tabular-nums', discounts > 0 ? 'font-medium text-success' : '')}>{discounts > 0 ? `−${formatMoney(discounts)}` : '—'}</span>
           </button>
           {settings?.tax.enabled && (shown?.taxTotal ?? 0) > 0 && <Row l={`Tax${settings.tax.pricesIncludeTax ? ' (incl.)' : ''}`} r={formatMoney(shown!.taxTotal)} />}
           {(shown?.rounding ?? 0) !== 0 && <Row l="Rounding" r={formatMoney(shown!.rounding)} />}
-          <div className="flex justify-between border-t border-dashed border-line pt-1.5 font-semibold text-ink">
+          <div className="flex justify-between border-t border-dashed border-line pt-1.5 font-medium text-ink">
             <span>Bill total</span>
             <span className="tabular-nums">{formatMoney(due)}</span>
           </div>
         </div>
 
         {/* Payment mode */}
-        <div className="grid grid-cols-2 gap-2">
+        <div role="radiogroup" aria-label="Payment method" className="grid grid-cols-2 gap-1 rounded-full bg-raised p-1">
           <ModeBtn active={mode === 'cash'} icon={Banknote} label="Cash" kbd="F8" onClick={goCash} />
           <ModeBtn active={mode === 'card'} icon={CreditCard} label="Card" kbd="F9" onClick={goCard} disabled={!cardOn} />
         </div>
 
         {/* Cash received */}
         {mode === 'cash' && (
-          <div className="space-y-2 rounded-card bg-raised p-3">
-            <label htmlFor="quick-cash" className="block text-[12px] font-semibold text-muted">
+          <div className="space-y-2">
+            <label htmlFor="quick-cash" className="block text-[12px] text-muted">
               Cash received{cardOn ? ' — less than due puts the balance on card' : ''}
             </label>
             <input
@@ -223,7 +237,7 @@ export const CheckoutPanel = forwardRef<CheckoutPanelHandle, Props>(function Che
               }}
               onFocus={(e) => e.target.select()}
               onKeyDown={enter(() => (cardAmount > 0 && cardOn ? focusSelect(refRef.current) : void complete()))}
-              className="h-14 w-full rounded-xl border border-line bg-card text-center text-[28px] font-bold tabular-nums text-ink outline-none focus:border-accent focus:ring-2 focus:ring-accent/25 disabled:opacity-50"
+              className="h-14 w-full rounded-2xl border border-transparent bg-raised px-5 text-right text-[26px] font-medium tabular-nums text-ink outline-none focus:border-accent focus:bg-card focus:ring-4 focus:ring-accent/15 disabled:opacity-50"
             />
             {!empty && (
               <div className="flex flex-wrap gap-1.5">
@@ -237,7 +251,7 @@ export const CheckoutPanel = forwardRef<CheckoutPanelHandle, Props>(function Che
                       setCashText(String(toRupees(amt)));
                       focusSelect(cashRef.current);
                     }}
-                    className="h-8 rounded-lg border border-line bg-card px-2.5 text-[12px] font-semibold tabular-nums text-ink hover:bg-ink/[0.06]"
+                    className="h-8 rounded-full border border-line bg-card px-3.5 text-[12px] font-medium tabular-nums text-ink hover:bg-accent-soft hover:text-accent-dark"
                   >
                     {i === 0 ? 'Exact' : formatMoney(amt)}
                   </button>
@@ -249,16 +263,16 @@ export const CheckoutPanel = forwardRef<CheckoutPanelHandle, Props>(function Che
 
         {/* Card */}
         {cardAmount > 0 && !empty && (
-          <div className={cn('grid grid-cols-2 items-end gap-3 rounded-card border p-3', cardOn ? 'border-accent/40 bg-raised' : 'border-warning/50 bg-warning-tint')}>
+          <div className={cn('grid grid-cols-2 items-end gap-3 rounded-2xl p-3', cardOn ? 'bg-accent-tint' : 'bg-warning-tint')}>
             <div>
-              <span className="flex items-center gap-1 text-[12px] font-semibold text-muted">
+              <span className="flex items-center gap-1 text-[12px] text-muted">
                 <CreditCard className="h-3.5 w-3.5" /> {mode === 'card' ? 'Card amount' : cardOn ? 'Balance on card' : 'Still to pay'}
               </span>
-              <div className="mt-1 flex h-11 items-center justify-center rounded-xl border border-line bg-card text-lg font-bold tabular-nums text-ink">{formatMoney(cardAmount)}</div>
+              <div className="mt-1 flex h-12 items-center justify-end rounded-2xl bg-card px-4 text-lg font-medium tabular-nums text-ink">{formatMoney(cardAmount)}</div>
             </div>
             {cardOn ? (
               <div>
-                <label htmlFor="quick-card-ref" className="text-[12px] font-semibold text-muted">
+                <label htmlFor="quick-card-ref" className="text-[12px] text-muted">
                   Card last 4 / ref.
                 </label>
                 <input
@@ -269,7 +283,7 @@ export const CheckoutPanel = forwardRef<CheckoutPanelHandle, Props>(function Che
                   value={reference}
                   onChange={(e) => setReference(e.target.value)}
                   onKeyDown={enter(() => void complete())}
-                  className="mt-1 h-11 w-full rounded-xl border border-line bg-card text-center text-lg font-bold tracking-[0.25em] text-ink outline-none focus:border-accent focus:ring-2 focus:ring-accent/25"
+                  className="mt-1 h-12 w-full rounded-2xl border border-transparent bg-card text-center text-lg font-medium tracking-[0.25em] text-ink outline-none focus:border-accent focus:ring-4 focus:ring-accent/15"
                 />
               </div>
             ) : (
@@ -280,38 +294,39 @@ export const CheckoutPanel = forwardRef<CheckoutPanelHandle, Props>(function Che
 
         {/* Change */}
         {mode === 'cash' && (
-          <div className="flex items-center justify-between rounded-card bg-raised px-3 py-2.5">
-            <span className="text-[13px] font-semibold text-muted">Change to return</span>
-            <span className={cn('text-[26px] font-bold tabular-nums', change > 0 ? 'text-success' : 'text-ink')}>{formatMoney(change)}</span>
+          <div className="flex items-center justify-between rounded-[20px] bg-accent-soft px-4 py-3 text-accent-dark">
+            <span className="text-[13px]">Change to return</span>
+            <span className="text-[26px] font-semibold tabular-nums">{formatMoney(change)}</span>
           </div>
         )}
 
         {credit && (
-          <div className="rounded-card bg-raised px-3 py-2 text-[12px] text-muted">
-            <span className="font-semibold text-ink">On account:</span> owes {formatMoney(credit.balance)} · available {formatMoney(credit.available)} — use <Kbd>F7</Kbd> to put this bill on credit.
+          <div className="rounded-2xl bg-raised px-3 py-2 text-[12px] text-muted">
+            <span className="font-medium text-ink">On account:</span> owes {formatMoney(credit.balance)} · available {formatMoney(credit.available)} — use <Kbd>F7</Kbd> to put this bill on credit.
           </div>
         )}
+
+        <div className="flex-1" />
+        {!online && (
+          <div className="flex items-center gap-1.5 rounded-2xl bg-danger-tint px-3 py-2 text-xs font-medium text-danger">
+            <AlertCircle className="h-4 w-4 shrink-0" /> Server offline — checkout is blocked.
+          </div>
+        )}
+        <button
+          type="button"
+          onClick={() => open('pay')}
+          disabled={empty || !online}
+          className="flex h-11 shrink-0 items-center justify-center gap-2 rounded-full border border-line bg-card text-[13px] font-medium text-ink hover:bg-raised disabled:opacity-40"
+        >
+          <WalletCards className="h-4 w-4 text-muted" /> Credit, QR or split payment <Kbd>F7</Kbd>
+        </button>
       </div>
 
-      {!online && (
-        <div className="flex items-center gap-1.5 rounded-xl bg-danger-tint px-3 py-2 text-xs font-medium text-danger">
-          <AlertCircle className="h-4 w-4 shrink-0" /> Server offline — checkout is blocked.
-        </div>
-      )}
-
-      <button
-        type="button"
-        onClick={() => open('pay')}
-        disabled={empty || !online}
-        className="flex h-10 shrink-0 items-center justify-center gap-2 rounded-xl border border-line bg-raised text-[13px] font-semibold text-ink hover:bg-ink/[0.08] disabled:opacity-40"
-      >
-        <WalletCards className="h-4 w-4 text-muted" /> Other / split payment (credit, QR, gift card) <Kbd>F7</Kbd>
-      </button>
       <button
         type="button"
         onClick={() => void complete()}
         disabled={empty || working || !online}
-        className="flex h-16 w-full shrink-0 items-center justify-center gap-2 rounded-card bg-accent text-[17px] font-bold text-accent-ink shadow-sm transition-colors hover:bg-accent-dark disabled:cursor-not-allowed disabled:opacity-40"
+        className="flex h-16 w-full shrink-0 items-center justify-center gap-2.5 rounded-[20px] bg-primary text-[16px] font-medium text-primary-ink transition-colors hover:bg-primary/85 disabled:cursor-not-allowed disabled:opacity-40"
       >
         {working ? <Loader2 className="h-5 w-5 animate-spin" /> : <CheckCircle2 className="h-5 w-5" />}
         {working ? 'Saving…' : `Complete sale · ${formatMoney(due)}`}
@@ -325,7 +340,7 @@ function Row({ l, r, tone }: { l: string; r: string; tone?: 'success' }) {
   return (
     <div className={cn('flex justify-between', tone === 'success' ? 'text-success' : 'text-muted')}>
       <span>{l}</span>
-      <span className="font-semibold tabular-nums">{r}</span>
+      <span className="font-medium tabular-nums">{r}</span>
     </div>
   );
 }
@@ -334,12 +349,14 @@ function ModeBtn({ active, icon: Icon, label, kbd, onClick, disabled }: { active
   return (
     <button
       type="button"
+      role="radio"
+      aria-checked={active}
       tabIndex={-1}
       onClick={onClick}
       disabled={disabled}
       className={cn(
-        'flex h-11 items-center justify-center gap-2 rounded-card border text-sm font-semibold transition-colors disabled:opacity-40',
-        active ? 'border-accent bg-accent text-accent-ink' : 'border-line bg-raised text-muted hover:text-ink',
+        'flex h-10 items-center justify-center gap-2 rounded-full text-[13px] font-medium transition-colors disabled:opacity-40',
+        active ? 'bg-primary text-primary-ink' : 'text-muted hover:text-ink',
       )}
     >
       <Icon className="h-4 w-4" /> {label} <Kbd dark={active}>{kbd}</Kbd>

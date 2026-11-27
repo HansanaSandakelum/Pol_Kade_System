@@ -27,7 +27,7 @@ export function ShortcutsOverlay() {
       <div className="grid grid-cols-1 gap-5 md:grid-cols-3">
         {GROUPS.map((g) => (
           <div key={g}>
-            <h3 className="mb-2 text-label font-bold uppercase text-muted">{g}</h3>
+            <h3 className="mb-2 text-label font-bold text-muted">{g}</h3>
             <div className="space-y-1.5">
               {SELL_SHORTCUTS.filter((s) => s.group === g).map((s) => (
                 <div key={s.keys + s.label} className="flex items-start gap-2 text-[13px]">

@@ -94,7 +94,7 @@ export function CartPanel({ onPay, onReprint, credit }: { onPay: () => void; onR
             <p className="mt-1 text-[13px] text-muted">Scan a barcode, search, or tap a product.</p>
             {lastSale && (
               <div className="mt-6 w-full rounded-2xl border border-accent/40 bg-accent-tint p-4 text-left">
-                <p className="text-label uppercase text-accent-dark">Last sale · {lastSale.receiptNo}</p>
+                <p className="text-label text-accent-dark">Last sale · {lastSale.receiptNo}</p>
                 <div className="mt-1 flex items-end justify-between">
                   <span className="text-sm text-ink">Total {formatMoney(lastSale.total)}</span>
                   {lastSale.changeGiven > 0 && <span className="text-xl font-bold tabular-nums text-ink">Change {formatMoney(lastSale.changeGiven)}</span>}

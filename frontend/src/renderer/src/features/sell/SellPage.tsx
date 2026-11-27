@@ -195,38 +195,46 @@ function SellScreen({ session }: { session: RegisterSession }) {
   const hints = SELL_SHORTCUTS.filter((s) => s.primary);
 
   return (
-    <div className="flex h-full select-none flex-col gap-3 overflow-hidden p-4">
+    <div className="flex h-full select-none flex-col gap-3.5 overflow-hidden px-1 pt-1">
       {!online && (
-        <div className="flex shrink-0 items-center gap-2 rounded-xl bg-danger-tint px-4 py-2 text-sm font-medium text-danger">
+        <div className="flex shrink-0 items-center gap-2 rounded-2xl bg-danger-tint px-4 py-2 text-sm font-medium text-danger">
           <WifiOff className="h-4 w-4" /> The POS server is offline — checkout is blocked until it reconnects. The bill is kept.
         </div>
       )}
 
-      {/* Top bar */}
+      {/* Header */}
       <div className="no-scrollbar flex shrink-0 items-center gap-2 overflow-x-auto">
-        <Pill onClick={() => ui.open('customer')} className="min-w-0">
-          {named ? <User className="h-4 w-4 shrink-0 text-accent" /> : <UserRoundSearch className="h-4 w-4 shrink-0 text-muted" />}
+        <div className="mr-2 min-w-[180px] flex-1">
+          <h1 className="text-[28px] font-normal leading-tight tracking-tight text-ink">Sell</h1>
+          <p className="flex items-center gap-1.5 whitespace-nowrap text-[12.5px] text-muted">
+            <span className="h-[7px] w-[7px] rounded-full bg-success" />
+            {session.register?.name ?? 'Register'} open
+            {session.salesCount !== undefined && (
+              <span>
+                · {session.salesCount} {session.salesCount === 1 ? 'sale' : 'sales'} today
+              </span>
+            )}
+          </p>
+        </div>
+        <Pill onClick={() => ui.open('customer')} className="min-w-0 pl-1.5">
+          <span className={cn('flex h-8 w-8 shrink-0 items-center justify-center rounded-full', named ? 'bg-accent text-accent-ink' : 'bg-accent-soft text-accent-dark')}>
+            {named ? <User className="h-4 w-4" /> : <UserRoundSearch className="h-4 w-4" />}
+          </span>
           <span className="max-w-[200px] truncate">{named ? cart.customer!.name : 'Walk-in customer'}</span>
-          {credit && <span className="text-[11px] font-medium text-muted">owes {formatMoney(credit.balance)}</span>}
+          {credit && <span className="text-[11px] text-muted">owes {formatMoney(credit.balance)}</span>}
           <Kbd>F3</Kbd>
         </Pill>
-        <span className="inline-flex h-10 shrink-0 items-center gap-2 whitespace-nowrap rounded-full border border-line bg-card px-4 text-xs font-semibold text-ink">
-          <span className="h-2 w-2 rounded-full bg-success" />
-          {session.register?.name ?? 'Register'} open
-          {session.salesCount !== undefined && <span className="text-muted">· {session.salesCount} {session.salesCount === 1 ? 'sale' : 'sales'}</span>}
-        </span>
-        <Pill onClick={() => ui.open('recall')} className={heldCount > 0 ? 'border-warning/50 bg-warning-tint text-warning' : ''}>
-          <PlayCircle className="h-4 w-4" /> Held ({heldCount}) <Kbd>F12</Kbd>
+        <Pill onClick={() => ui.open('recall')}>
+          <PlayCircle className="h-4 w-4 text-muted" /> Held
+          {heldCount > 0 && <span className="flex h-5 min-w-[20px] items-center justify-center rounded-full bg-accent px-1.5 text-[11px] font-semibold text-accent-ink">{heldCount}</span>}
+          <Kbd>F12</Kbd>
         </Pill>
-
-        <div className="flex-1" />
-
-        <Pill onClick={() => ui.open('hold')} disabled={empty}>
-          <PauseCircle className="h-4 w-4" /> Hold <Kbd>F11</Kbd>
-        </Pill>
-        <Pill onClick={() => ui.open('void')} disabled={empty} className="hover:border-danger/50 hover:text-danger">
-          <Ban className="h-4 w-4 text-danger" /> Void <Kbd>Ctrl+Del</Kbd>
-        </Pill>
+        <IconPill label="Hold bill (F11)" onClick={() => ui.open('hold')} disabled={empty}>
+          <PauseCircle className="h-[18px] w-[18px]" />
+        </IconPill>
+        <IconPill label="Void bill (Ctrl+Del)" onClick={() => ui.open('void')} disabled={empty} danger>
+          <Ban className="h-[18px] w-[18px]" />
+        </IconPill>
         <IconPill label="Misc item (Ctrl+M)" onClick={() => ui.open('misc')}>
           <ClipboardList className="h-4 w-4" />
         </IconPill>
@@ -248,8 +256,8 @@ function SellScreen({ session }: { session: RegisterSession }) {
       </div>
 
       {/* Main: scan + bill | checkout */}
-      <div className="grid min-h-0 flex-1 grid-cols-[minmax(0,1fr)_410px] gap-3 p-0.5 2xl:grid-cols-[minmax(0,1fr)_460px]">
-        <div className="flex min-h-0 min-w-0 flex-col gap-2.5">
+      <div className="grid min-h-0 flex-1 grid-cols-[minmax(0,1fr)_400px] gap-3.5 2xl:grid-cols-[minmax(0,1fr)_440px]">
+        <div className="flex min-h-0 min-w-0 flex-col gap-3 rounded-panel bg-card p-4">
           <QuickSearch ref={searchRef} onEmptyEnter={() => !empty && checkoutRef.current?.focusCash()} onOpenPicker={(q) => ui.open('picker', { pickerQuery: q })} />
           <BillTable onAfterAction={focusSearch} />
         </div>
@@ -257,10 +265,10 @@ function SellScreen({ session }: { session: RegisterSession }) {
       </div>
 
       {/* Shortcut hint bar */}
-      <div className="flex shrink-0 flex-wrap items-center gap-1.5 text-[11px] text-muted">
+      <div className="flex shrink-0 flex-wrap items-center gap-1.5 text-[11.5px] text-muted">
         {hints.map((s) => (
-          <span key={s.keys} className="inline-flex items-center gap-1 whitespace-nowrap rounded-lg bg-ink/[0.05] px-2 py-1">
-            <kbd className="font-mono font-bold text-ink">{s.keys}</kbd> {s.hint ?? s.label}
+          <span key={s.keys} className="inline-flex h-7 items-center gap-1.5 whitespace-nowrap rounded-full bg-card pl-1 pr-2.5">
+            <Kbd>{s.keys}</Kbd> {s.hint ?? s.label}
           </span>
         ))}
       </div>
@@ -290,7 +298,7 @@ function Pill({ onClick, disabled, className, children }: { onClick: () => void;
       onClick={onClick}
       disabled={disabled}
       className={cn(
-        'inline-flex h-10 shrink-0 items-center gap-2 whitespace-nowrap rounded-full border border-line bg-card px-4 text-xs font-semibold text-ink transition-colors hover:bg-raised disabled:opacity-40 disabled:hover:bg-card',
+        'inline-flex h-11 shrink-0 items-center gap-2 whitespace-nowrap rounded-full bg-card px-4 text-[13px] font-medium text-ink transition-colors hover:bg-accent-tint disabled:opacity-40 disabled:hover:bg-card',
         className,
       )}
     >
@@ -299,7 +307,7 @@ function Pill({ onClick, disabled, className, children }: { onClick: () => void;
   );
 }
 
-function IconPill({ label, onClick, disabled, children }: { label: string; onClick: () => void; disabled?: boolean; children: React.ReactNode }) {
+function IconPill({ label, onClick, disabled, danger, children }: { label: string; onClick: () => void; disabled?: boolean; danger?: boolean; children: React.ReactNode }) {
   return (
     <button
       type="button"
@@ -308,7 +316,10 @@ function IconPill({ label, onClick, disabled, children }: { label: string; onCli
       disabled={disabled}
       title={label}
       aria-label={label}
-      className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full border border-line bg-card text-muted transition-colors hover:bg-raised hover:text-ink disabled:opacity-40"
+      className={cn(
+        'flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-card transition-colors disabled:opacity-40',
+        danger ? 'text-danger hover:bg-danger-tint' : 'text-ink hover:bg-accent-tint',
+      )}
     >
       {children}
     </button>

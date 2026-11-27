@@ -190,15 +190,15 @@ function SalesReportView() {
         <div className="flex-1" />
         <Popover.Root>
           <Popover.Trigger asChild>
-            <Button variant="ghost" size="sm" icon={<SlidersHorizontal className="h-4 w-4" />} className="uppercase tracking-wide text-[12px]">
+            <Button variant="ghost" size="sm" icon={<SlidersHorizontal className="h-4 w-4" />} className="text-[12.5px]">
               Format results
             </Button>
           </Popover.Trigger>
           <Popover.Portal>
             <Popover.Content align="end" sideOffset={6} className="z-50 w-64 rounded-xl border border-line bg-card p-4 shadow-xl">
-              <p className="mb-2 text-label uppercase text-muted">Group columns by</p>
+              <p className="mb-2 text-label text-muted">Group columns by</p>
               <SegmentedControl value={groupBy} onChange={setGroupBy} items={[{ value: 'day', label: 'Day' }, { value: 'week', label: 'Week' }, { value: 'month', label: 'Month' }]} />
-              <p className="mb-2 mt-4 text-label uppercase text-muted">Columns</p>
+              <p className="mb-2 mt-4 text-label text-muted">Columns</p>
               {[['cogs', 'Cost of goods sold'], ['grossProfit', 'Gross profit'], ['marginPct', 'Margin'], ['qty', 'Qty'], ['tax', 'Tax'], ['buckets', 'Date columns']].map(([k, label]) => (
                 <div key={k} className="py-0.5">
                   <Checkbox
@@ -265,7 +265,7 @@ function ExportMenu({ name, params, onPdf, onPrint }: { name: string; params: Re
   return (
     <DropdownMenu.Root>
       <DropdownMenu.Trigger asChild>
-        <Button variant="ghost" size="sm" icon={<FileDown className="h-4 w-4" />} className="uppercase tracking-wide text-[12px]">
+        <Button variant="ghost" size="sm" icon={<FileDown className="h-4 w-4" />} className="text-[12.5px]">
           Export report <ChevronDown className="h-3 w-3" />
         </Button>
       </DropdownMenu.Trigger>
@@ -347,12 +347,12 @@ function GenericReport({ name }: { name: string }) {
     <div className="space-y-4">
       <div className="flex flex-wrap items-end gap-3">
         <div>
-          <p className="mb-1.5 text-label uppercase text-muted">Date range</p>
+          <p className="mb-1.5 text-label text-muted">Date range</p>
           <DateRangePicker from={range.from} to={range.to} onChange={setRange} />
         </div>
         {name === 'audit-log' && (
           <div>
-            <p className="mb-1.5 text-label uppercase text-muted">Action</p>
+            <p className="mb-1.5 text-label text-muted">Action</p>
             <Select value={action} onChange={(e) => setAction(e.target.value)} className="w-56">
               <option value="">All actions</option>
               {['sale.void', 'sale.return', 'sale.override', 'sale.discount_high', 'credit', 'product.price_change', 'inventory', 'session', 'settings', 'user', 'backup', 'auth'].map((a) => <option key={a} value={a}>{a}</option>)}

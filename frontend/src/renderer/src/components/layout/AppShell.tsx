@@ -1,21 +1,19 @@
 import { Outlet } from 'react-router-dom';
 import { Sidebar } from './Sidebar';
 
-/** Sidebar on the app background + one rounded working panel. */
+/** Floating dark menu on the pale app ground; pages lay their white cards straight on the ground. */
 export function AppShell() {
   return (
-    <div className="flex h-screen w-screen overflow-hidden bg-sidebar">
+    <div className="flex h-screen w-screen gap-4 overflow-hidden bg-canvas p-4">
       <Sidebar />
-      <div className="min-w-0 flex-1 py-2 pr-2">
-        <main className="h-full overflow-y-auto rounded-panel border border-line/70 bg-panel">
-          <Outlet />
-        </main>
-      </div>
+      <main className="h-full min-w-0 flex-1 overflow-y-auto">
+        <Outlet />
+      </main>
     </div>
   );
 }
 
 /** Standard page padding wrapper. */
 export function Page({ children, className = '' }: { children: React.ReactNode; className?: string }) {
-  return <div className={`mx-auto w-full max-w-[1600px] p-6 ${className}`}>{children}</div>;
+  return <div className={`mx-auto w-full max-w-[1600px] px-1 pb-6 pt-1 ${className}`}>{children}</div>;
 }

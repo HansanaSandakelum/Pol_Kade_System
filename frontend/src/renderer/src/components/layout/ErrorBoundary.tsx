@@ -17,7 +17,7 @@ export class ErrorBoundary extends Component<{ children: ReactNode }, { error: E
     if (!this.state.error) return this.props.children;
     return (
       <div className="flex h-screen items-center justify-center bg-panel p-8">
-        <div className="max-w-lg rounded-card border border-line bg-card p-8 text-center">
+        <div className="max-w-lg rounded-panel bg-card p-8 text-center">
           <AlertOctagon className="mx-auto h-10 w-10 text-danger" />
           <h1 className="mt-4 text-xl font-semibold">Something went wrong</h1>
           <p className="mt-2 text-sm text-muted">The screen hit an unexpected error. Your cart is saved — reload to continue.</p>
