@@ -1,22 +1,23 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { useForm } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
 import { z } from 'zod';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { ImagePlus, Plus, Trash2, Wand2 } from 'lucide-react';
-import { Button, Checkbox, Drawer, Field, Input, MoneyInput, NumberInput, ProductThumb, Select, Spinner } from '@renderer/components/ui';
+import { AlertTriangle, Barcode, Check, ImagePlus, Package, Plus, Search, Tag, Trash2, Truck, Wand2, X } from 'lucide-react';
+import { Badge, Button, Drawer, Field, Input, Modal, MoneyInput, NumberInput, Select, Spinner, Switch } from '@renderer/components/ui';
 import { productsApi, type ProductInput } from '@renderer/api/products';
 import { brandsApi, categoriesApi, taxClassesApi, unitsApi } from '@renderer/api/catalog';
 import { purchasesApi } from '@renderer/api/backoffice';
-import { errorMessage } from '@renderer/api/client';
+import { errorMessage, getBackendUrl } from '@renderer/api/client';
 import { useProductIndex } from '@renderer/api/productIndex';
 import { internalEan13 } from '@renderer/lib/barcode';
+import { cn } from '@renderer/lib/cn';
 import { formatMoney } from '@renderer/lib/money';
 import { fmtDay, fmtQty } from '@renderer/lib/format';
 import { toast } from '@renderer/stores/toastStore';
 
 const schema = z.object({
-  name: z.string().min(2, 'Name is required'),
+  name: z.string().trim().min(2, 'Enter the product name (at least 2 letters)'),
   nameSi: z.string(),
   nameTa: z.string(),
   sku: z.string(),
@@ -25,7 +26,7 @@ const schema = z.object({
   unitId: z.string(),
   taxClassId: z.string(),
   soldByWeight: z.boolean(),
-  pluCode: z.string().regex(/^\d{0,6}$/, 'Up to 6 digits'),
+  pluCode: z.string().regex(/^\d{0,6}$/, 'Numbers only, up to 6 digits'),
   trackStock: z.boolean(),
   trackBatches: z.boolean(),
   creditAllowed: z.boolean(),
@@ -33,6 +34,14 @@ const schema = z.object({
   active: z.boolean(),
 });
 type Form = z.infer<typeof schema>;
+type Flag = 'soldByWeight' | 'trackStock' | 'trackBatches' | 'creditAllowed' | 'isFavourite' | 'active';
+
+/** A photo chosen before the product exists: uploaded right after the first save. */
+interface PendingPhoto {
+  blob: Blob;
+  name: string;
+  url: string;
+}
 
 export function ProductEditor({ productId, onClose }: { productId: string | 'new'; onClose: () => void }) {
   const qc = useQueryClient();
@@ -43,14 +52,20 @@ export function ProductEditor({ productId, onClose }: { productId: string | 'new
   const units = useQuery({ queryKey: ['units', 'all'], queryFn: unitsApi.all });
   const taxes = useQuery({ queryKey: ['tax-classes', 'all'], queryFn: taxClassesApi.all });
   const suppliers = useQuery({ queryKey: ['suppliers', 'all'], queryFn: () => purchasesApi.suppliers({ pageSize: 200 }) });
-  const [prices, setPrices] = useState<{ cost: number | null; sell: number | null; mrp: number | null; wholesale: number | null }>({ cost: 0, sell: null, mrp: null, wholesale: null });
-  const [reorder, setReorder] = useState<{ level: number | null; qty: number | null }>({ level: 0, qty: 0 });
+  const [prices, setPrices] = useState<{ cost: number | null; sell: number | null; mrp: number | null; wholesale: number | null }>({ cost: null, sell: null, mrp: null, wholesale: null });
+  const [sellError, setSellError] = useState(false);
+  const [reorder, setReorder] = useState<{ level: number | null; qty: number | null }>({ level: null, qty: null });
   const [barcodes, setBarcodes] = useState<{ code: string; packQty: number }[]>([]);
   const [supplierIds, setSupplierIds] = useState<string[]>([]);
-  const { register, handleSubmit, reset, watch, formState } = useForm<Form>({
+  const [photo, setPhoto] = useState<PendingPhoto | null>(null);
+  const [langOpen, setLangOpen] = useState(false);
+  const fileRef = useRef<HTMLInputElement>(null);
+  const { register, handleSubmit, reset, watch, setValue, formState } = useForm<Form>({
     resolver: zodResolver(schema),
     defaultValues: { name: '', nameSi: '', nameTa: '', sku: '', categoryId: '', brandId: '', unitId: '', taxClassId: '', soldByWeight: false, pluCode: '', trackStock: true, trackBatches: false, creditAllowed: true, isFavourite: false, active: true },
   });
+  const flag = (k: Flag) => watch(k);
+  const setFlag = (k: Flag, v: boolean) => setValue(k, v, { shouldDirty: true });
 
   useEffect(() => {
     const p = product.data;
@@ -76,29 +91,37 @@ export function ProductEditor({ productId, onClose }: { productId: string | 'new
     setReorder({ level: p.reorderLevel, qty: p.reorderQty });
     setBarcodes(p.barcodes.map((b) => ({ code: b.code, packQty: b.packQty })));
     setSupplierIds((p.suppliers ?? []).map((s) => s.supplierId));
+    if (p.nameSi || p.nameTa) setLangOpen(true);
   }, [product.data, reset]);
 
+  // Free the preview URL of a picked photo.
+  useEffect(() => () => (photo ? URL.revokeObjectURL(photo.url) : undefined), [photo]);
+
+  const uploadPhoto = async (id: string, ph: PendingPhoto) => {
+    await productsApi.uploadImage(id, ph.blob, ph.name);
+    void useProductIndex.getState().refresh();
+  };
+
   const save = useMutation({
-    mutationFn: (v: Form) => {
-      if (prices.sell === null) throw new Error('Selling price is required');
+    mutationFn: async (v: Form) => {
       const body: ProductInput = {
-        name: v.name,
-        nameSi: v.nameSi || null,
-        nameTa: v.nameTa || null,
-        sku: v.sku || undefined,
+        name: v.name.trim(),
+        nameSi: v.nameSi.trim() || null,
+        nameTa: v.nameTa.trim() || null,
+        sku: v.sku.trim() || undefined,
         categoryId: v.categoryId || null,
         brandId: v.brandId || null,
         unitId: v.unitId || null,
         taxClassId: v.taxClassId || null,
         soldByWeight: v.soldByWeight,
-        pluCode: v.pluCode || null,
+        pluCode: v.soldByWeight ? v.pluCode || null : null,
         trackStock: v.trackStock,
-        trackBatches: v.trackBatches,
+        trackBatches: v.trackStock && v.trackBatches,
         creditAllowed: v.creditAllowed,
         isFavourite: v.isFavourite,
         active: v.active,
         costPrice: prices.cost ?? 0,
-        sellingPrice: prices.sell,
+        sellingPrice: prices.sell!,
         mrp: prices.mrp,
         wholesalePrice: prices.wholesale,
         reorderLevel: reorder.level ?? 0,
@@ -106,10 +129,18 @@ export function ProductEditor({ productId, onClose }: { productId: string | 'new
         barcodes: barcodes.filter((b) => b.code.trim()).map((b) => ({ code: b.code.trim(), packQty: b.packQty || 1 })),
         supplierIds,
       };
-      return isNew ? productsApi.create(body) : productsApi.update(productId, body);
+      const saved = isNew ? await productsApi.create(body) : await productsApi.update(productId, body);
+      if (photo) {
+        try {
+          await uploadPhoto(saved.id, photo);
+        } catch (e) {
+          toast.warning('Product saved, but the photo was not uploaded', errorMessage(e));
+        }
+      }
+      return saved;
     },
     onSuccess: () => {
-      toast.success('Product saved');
+      toast.success(isNew ? 'Product added' : 'Product saved');
       void qc.invalidateQueries({ queryKey: ['products'] });
       void qc.invalidateQueries({ queryKey: ['product'] });
       void useProductIndex.getState().refresh();
@@ -118,219 +149,457 @@ export function ProductEditor({ productId, onClose }: { productId: string | 'new
     onError: (e) => toast.error('Not saved', errorMessage(e)),
   });
 
-  const uploadImage = async () => {
-    if (isNew) return toast.info('Save the product first, then add a photo.');
-    const f = window.pos ? await window.pos.files.openFile([{ name: 'Images', extensions: ['jpg', 'jpeg', 'png', 'webp'] }]) : null;
-    if (!f) return;
-    try {
-      await productsApi.uploadImage(productId, new Blob([new Uint8Array(f.data)], { type: 'image/' + (f.name.split('.').pop() === 'png' ? 'png' : 'jpeg') }), f.name);
-      void product.refetch();
-      void useProductIndex.getState().refresh();
-      toast.success('Photo updated');
-    } catch (e) {
-      toast.error('Photo not uploaded', errorMessage(e));
-    }
+  const submit = handleSubmit(
+    (v) => {
+      if (prices.sell === null || prices.sell <= 0) {
+        setSellError(true);
+        return toast.warning('Enter the selling price');
+      }
+      save.mutate(v);
+    },
+    () => prices.sell === null && setSellError(true),
+  );
+
+  const pickPhoto = async () => {
+    if (window.pos) {
+      const f = await window.pos.files.openFile([{ name: 'Images', extensions: ['jpg', 'jpeg', 'png', 'webp'] }]);
+      if (!f) return;
+      const ext = f.name.split('.').pop()?.toLowerCase();
+      const blob = new Blob([new Uint8Array(f.data)], { type: ext === 'png' ? 'image/png' : ext === 'webp' ? 'image/webp' : 'image/jpeg' });
+      setPhoto({ blob, name: f.name, url: URL.createObjectURL(blob) });
+    } else fileRef.current?.click();
   };
 
-  const margin = prices.sell && prices.cost ? ((prices.sell - prices.cost) / prices.sell) * 100 : null;
-  const soldByWeight = watch('soldByWeight');
-  if (!isNew && !product.data) return <Drawer open onClose={onClose} title="Product"><Spinner /></Drawer>;
+  const soldByWeight = flag('soldByWeight');
+  const trackStock = flag('trackStock');
+  const kg = useMemo(() => units.data?.find((u) => u.code.toLowerCase() === 'kg'), [units.data]);
+  const unitCode = units.data?.find((u) => u.id === watch('unitId'))?.code;
+
+  // Weighed items default to kilograms.
+  const toggleWeight = (v: boolean) => {
+    setFlag('soldByWeight', v);
+    if (v && !watch('unitId') && kg) setValue('unitId', kg.id);
+  };
+
+  if (!isNew && !product.data)
+    return (
+      <Drawer open onClose={onClose} title="Product">
+        <Spinner />
+      </Drawer>
+    );
   const p = product.data;
+  const photoUrl = photo?.url ?? (p?.imageUrl ? (p.imageUrl.startsWith('http') ? p.imageUrl : `${getBackendUrl()}${p.imageUrl}`) : null);
 
   return (
     <Drawer
       open
       onClose={onClose}
-      title={isNew ? 'New product' : p!.name}
-      width={860}
+      title={
+        <span className="flex items-center gap-2">
+          {isNew ? 'New product' : p!.name}
+          {!isNew && !flag('active') && <Badge>Inactive</Badge>}
+        </span>
+      }
+      width={1120}
       footer={
-        <>
-          <Button variant="secondary" onClick={onClose}>
-            Cancel
-          </Button>
-          <Button loading={save.isPending} onClick={handleSubmit((v) => save.mutate(v))}>
-            Save product
-          </Button>
-        </>
+        <div className="flex w-full items-center justify-between gap-3">
+          <Switch checked={flag('active')} onChange={(v) => setFlag('active', v)} label={<span className="text-muted">{flag('active') ? 'Active — shown at the till' : 'Inactive — hidden at the till'}</span>} />
+          <div className="flex gap-2">
+            <Button variant="secondary" onClick={onClose}>
+              Cancel
+            </Button>
+            <Button loading={save.isPending} onClick={() => void submit()}>
+              {isNew ? 'Add product' : 'Save changes'}
+            </Button>
+          </div>
+        </div>
       }
     >
-      <div className="space-y-6">
-        <section className="flex gap-5">
-          <button onClick={() => void uploadImage()} className="group relative" title="Change photo">
-            <ProductThumb url={p?.imageUrl} size={96} />
-            <span className="absolute inset-0 flex items-center justify-center rounded-lg bg-black/40 opacity-0 transition-opacity group-hover:opacity-100">
-              <ImagePlus className="h-6 w-6 text-white" />
-            </span>
-          </button>
-          <div className="grid flex-1 grid-cols-2 gap-4">
-            <Field label="Name" required error={formState.errors.name?.message} className="col-span-2">
-              <Input autoFocus={isNew} {...register('name')} />
-            </Field>
-            <Field label="Name (Sinhala, for receipts)">
-              <Input {...register('nameSi')} />
-            </Field>
-            <Field label="Name (Tamil, for receipts)">
-              <Input {...register('nameTa')} />
-            </Field>
-          </div>
-        </section>
-
-        <section className="grid grid-cols-3 gap-4">
-          <Field label="SKU" hint={isNew ? 'Leave empty to generate' : undefined}>
-            <Input {...register('sku')} />
-          </Field>
-          <Field label="Category">
-            <Select {...register('categoryId')}>
-              <option value="">—</option>
-              {categories.data?.map((c) => (
-                <option key={c.id} value={c.id}>
-                  {c.name}
-                </option>
-              ))}
-            </Select>
-          </Field>
-          <Field label="Brand">
-            <Select {...register('brandId')}>
-              <option value="">—</option>
-              {brands.data?.map((b) => (
-                <option key={b.id} value={b.id}>
-                  {b.name}
-                </option>
-              ))}
-            </Select>
-          </Field>
-          <Field label="Unit">
-            <Select {...register('unitId')}>
-              <option value="">—</option>
-              {units.data?.map((u) => (
-                <option key={u.id} value={u.id}>
-                  {u.name} ({u.code})
-                </option>
-              ))}
-            </Select>
-          </Field>
-          <Field label="Tax class">
-            <Select {...register('taxClassId')}>
-              <option value="">No tax</option>
-              {taxes.data?.map((t) => (
-                <option key={t.id} value={t.id}>
-                  {t.name}
-                </option>
-              ))}
-            </Select>
-          </Field>
-          <Field label="Scale PLU" error={formState.errors.pluCode?.message} hint="For scale barcodes">
-            <Input {...register('pluCode')} disabled={!soldByWeight} />
-          </Field>
-        </section>
-
-        <section>
-          <h4 className="mb-3 text-label font-semibold text-muted">Prices</h4>
-          <div className="grid grid-cols-4 gap-4">
-            <Field label="Cost price" hint="Updated by GRNs (average)">
-              <MoneyInput value={prices.cost} onChange={(v) => setPrices({ ...prices, cost: v })} />
-            </Field>
-            <Field label="Selling price" required hint={margin !== null ? `Margin ${margin.toFixed(1)}%` : undefined}>
-              <MoneyInput value={prices.sell} onChange={(v) => setPrices({ ...prices, sell: v })} />
-            </Field>
-            <Field label="MRP">
-              <MoneyInput value={prices.mrp} onChange={(v) => setPrices({ ...prices, mrp: v })} />
-            </Field>
-            <Field label="Wholesale price">
-              <MoneyInput value={prices.wholesale} onChange={(v) => setPrices({ ...prices, wholesale: v })} />
-            </Field>
-          </div>
-        </section>
-
-        <section>
-          <div className="mb-3 flex items-center justify-between">
-            <h4 className="text-label font-semibold text-muted">Barcodes & packs</h4>
-            <div className="flex gap-2">
-              <Button size="sm" variant="ghost" icon={<Wand2 className="h-4 w-4" />} onClick={() => setBarcodes([...barcodes, { code: internalEan13(Date.now() % 1_000_000_000), packQty: 1 }])}>
-                Generate EAN-13
-              </Button>
-              <Button size="sm" variant="secondary" icon={<Plus className="h-4 w-4" />} onClick={() => setBarcodes([...barcodes, { code: '', packQty: 1 }])}>
-                Add barcode
-              </Button>
-            </div>
-          </div>
-          {barcodes.length === 0 && <p className="text-sm text-muted">No barcodes — the product can still be found by name or SKU.</p>}
-          <div className="space-y-2">
-            {barcodes.map((b, i) => (
-              <div key={i} className="flex items-center gap-3">
-                <Input value={b.code} onChange={(e) => setBarcodes(barcodes.map((x, j) => (j === i ? { ...x, code: e.target.value.trim() } : x)))} placeholder="Scan or type" />
-                <span className="shrink-0 text-sm text-muted">sells</span>
-                <div className="w-24">
-                  <NumberInput value={b.packQty} decimals={3} min={0.001} onChange={(v) => setBarcodes(barcodes.map((x, j) => (j === i ? { ...x, packQty: v ?? 1 } : x)))} />
-                </div>
-                <span className="shrink-0 text-sm text-muted">units</span>
-                <button onClick={() => setBarcodes(barcodes.filter((_, j) => j !== i))} className="rounded-lg p-1.5 text-muted transition-colors hover:bg-danger-tint hover:text-danger" aria-label="Remove barcode">
-                  <Trash2 className="h-4 w-4" />
+      <input
+        ref={fileRef}
+        type="file"
+        accept="image/png,image/jpeg,image/webp"
+        className="hidden"
+        onChange={(e) => {
+          const f = e.target.files?.[0];
+          if (f) setPhoto({ blob: f, name: f.name, url: URL.createObjectURL(f) });
+          e.target.value = '';
+        }}
+      />
+      {/* Two columns: what the product is (left) and how it is stocked/sold (right) — little scrolling. */}
+      <div className="grid grid-cols-[minmax(0,1fr)_340px] items-start gap-4">
+        <div className="space-y-4">
+          {/* Basic details */}
+          <Section icon={<Package className="h-4 w-4" />} title="Basic details">
+            <div className="flex gap-4">
+              <div className="flex shrink-0 flex-col items-center gap-1.5">
+                <button type="button" onClick={() => void pickPhoto()} className="group relative h-[100px] w-[100px] overflow-hidden rounded-2xl border border-dashed border-line bg-raised" title="Choose a photo">
+                  {photoUrl ? (
+                    <img src={photoUrl} alt="" className="h-full w-full object-cover" />
+                  ) : (
+                    <span className="flex h-full w-full flex-col items-center justify-center gap-1 text-muted">
+                      <ImagePlus className="h-6 w-6" />
+                      <span className="text-[12px]">Add photo</span>
+                    </span>
+                  )}
+                  {photoUrl && (
+                    <span className="absolute inset-0 flex items-center justify-center bg-black/45 opacity-0 transition-opacity group-hover:opacity-100">
+                      <ImagePlus className="h-6 w-6 text-white" />
+                    </span>
+                  )}
                 </button>
+                {photo && (
+                  <button type="button" onClick={() => setPhoto(null)} className="text-[12px] text-muted hover:text-danger">
+                    Remove
+                  </button>
+                )}
               </div>
-            ))}
-          </div>
-          <p className="mt-2 text-xs text-muted">Pack barcode: e.g. a carton of 24 → "sells 24 units"; scanning it adds 24 pieces.</p>
-        </section>
+              <div className="grid min-w-0 flex-1 grid-cols-2 gap-x-3 gap-y-3">
+                <Field label="Product name" required error={formState.errors.name?.message} className="col-span-2">
+                  <Input autoFocus={isNew} placeholder="e.g. Anchor full cream milk powder 400g" invalid={!!formState.errors.name} {...register('name')} />
+                </Field>
+                <Field label="Category">
+                  <Select {...register('categoryId')}>
+                    <option value="">Choose a category</option>
+                    {categories.data?.map((c) => (
+                      <option key={c.id} value={c.id}>
+                        {c.name}
+                      </option>
+                    ))}
+                  </Select>
+                </Field>
+                <Field label="Brand">
+                  <Select {...register('brandId')}>
+                    <option value="">No brand</option>
+                    {brands.data?.map((b) => (
+                      <option key={b.id} value={b.id}>
+                        {b.name}
+                      </option>
+                    ))}
+                  </Select>
+                </Field>
+                <Field label="Unit">
+                  <Select {...register('unitId')}>
+                    <option value="">Choose a unit</option>
+                    {units.data?.map((u) => (
+                      <option key={u.id} value={u.id}>
+                        {u.name} ({u.code})
+                      </option>
+                    ))}
+                  </Select>
+                </Field>
+                <Field label="SKU / item code">
+                  <Input placeholder={isNew ? 'Auto-generated if empty' : undefined} {...register('sku')} />
+                </Field>
+              </div>
+            </div>
+            {langOpen ? (
+              <div className="mt-3 grid grid-cols-2 gap-3 border-t border-line/70 pt-3">
+                <Field label="Name in Sinhala (receipts)">
+                  <Input placeholder="සිංහල නම" {...register('nameSi')} />
+                </Field>
+                <Field label="Name in Tamil (receipts)">
+                  <Input placeholder="தமிழ் பெயர்" {...register('nameTa')} />
+                </Field>
+              </div>
+            ) : (
+              <button type="button" onClick={() => setLangOpen(true)} className="mt-3 inline-flex items-center gap-1.5 text-[13px] font-medium text-accent hover:underline">
+                <Plus className="h-3.5 w-3.5" /> Add Sinhala / Tamil name for receipts
+              </button>
+            )}
+          </Section>
 
-        <section className="grid grid-cols-2 gap-6">
-          <div className="space-y-3">
-            <h4 className="text-label font-semibold text-muted">Options</h4>
-            <Checkbox checked={watch('soldByWeight')} onChange={(v) => reset({ ...watch(), soldByWeight: v })} label="Sold by weight (loose item)" />
-            <Checkbox checked={watch('trackStock')} onChange={(v) => reset({ ...watch(), trackStock: v })} label="Track stock" />
-            <Checkbox checked={watch('trackBatches')} onChange={(v) => reset({ ...watch(), trackBatches: v })} label="Track batches & expiry (FEFO)" />
-            <Checkbox checked={watch('creditAllowed')} onChange={(v) => reset({ ...watch(), creditAllowed: v })} label="Can be sold on credit" />
-            <Checkbox checked={watch('isFavourite')} onChange={(v) => reset({ ...watch(), isFavourite: v })} label="Quick key on the Sell screen" />
-            <Checkbox checked={watch('active')} onChange={(v) => reset({ ...watch(), active: v })} label="Active" />
-          </div>
-          <div className="space-y-3">
-            <h4 className="text-label font-semibold text-muted">Reorder & suppliers</h4>
+          {/* Prices */}
+          <Section icon={<Tag className="h-4 w-4" />} title="Prices" description={unitCode ? `per ${unitCode}` : undefined}>
+            <div className="grid grid-cols-5 gap-3">
+              <Field label="Selling price" required error={sellError ? 'Required' : undefined}>
+                <MoneyInput
+                  value={prices.sell}
+                  placeholder="0.00"
+                  onChange={(v) => {
+                    setPrices({ ...prices, sell: v });
+                    if (v) setSellError(false);
+                  }}
+                  className={cn('font-semibold', sellError && 'border-danger')}
+                />
+              </Field>
+              <Field label={isNew ? 'Cost price' : 'Cost (avg.)'}>
+                <MoneyInput value={prices.cost} placeholder="0.00" onChange={(v) => setPrices({ ...prices, cost: v })} />
+              </Field>
+              <Field label="MRP">
+                <MoneyInput value={prices.mrp} placeholder="0.00" onChange={(v) => setPrices({ ...prices, mrp: v })} />
+              </Field>
+              <Field label="Wholesale">
+                <MoneyInput value={prices.wholesale} placeholder="0.00" onChange={(v) => setPrices({ ...prices, wholesale: v })} />
+              </Field>
+              <Field label="Tax">
+                <Select {...register('taxClassId')}>
+                  <option value="">No tax</option>
+                  {taxes.data?.map((t) => (
+                    <option key={t.id} value={t.id}>
+                      {t.name}
+                    </option>
+                  ))}
+                </Select>
+              </Field>
+            </div>
+            <PriceCheck sell={prices.sell} cost={prices.cost} mrp={prices.mrp} />
+          </Section>
+
+          {/* Barcodes */}
+          <Section
+            icon={<Barcode className="h-4 w-4" />}
+            title="Barcodes"
+            actions={
+              <>
+                <Button size="sm" variant="ghost" icon={<Wand2 className="h-4 w-4" />} onClick={() => setBarcodes([...barcodes, { code: internalEan13(Date.now() % 1_000_000_000), packQty: 1 }])}>
+                  Create one
+                </Button>
+                <Button size="sm" variant="secondary" icon={<Plus className="h-4 w-4" />} onClick={() => setBarcodes([...barcodes, { code: '', packQty: 1 }])}>
+                  Add barcode
+                </Button>
+              </>
+            }
+          >
+            {barcodes.length === 0 ? (
+              <p className="text-[13px] text-muted">No barcode — the product can still be found by name or SKU. A carton barcode can sell e.g. 24 pieces per scan.</p>
+            ) : (
+              <div className="space-y-2">
+                <div className="grid grid-cols-[1fr_150px_36px] gap-3 px-1 text-label text-muted">
+                  <span>Barcode</span>
+                  <span>Pieces per scan</span>
+                  <span />
+                </div>
+                {barcodes.map((b, i) => (
+                  <div key={i} className="grid grid-cols-[1fr_150px_36px] items-center gap-3">
+                    <Input
+                      autoFocus={!b.code}
+                      value={b.code}
+                      onChange={(e) => setBarcodes(barcodes.map((x, j) => (j === i ? { ...x, code: e.target.value.trim() } : x)))}
+                      onKeyDown={(e) => e.key === 'Enter' && e.preventDefault()}
+                      placeholder="Scan or type the barcode"
+                      className="font-mono tracking-wide"
+                    />
+                    <NumberInput value={b.packQty} decimals={3} min={0.001} onChange={(v) => setBarcodes(barcodes.map((x, j) => (j === i ? { ...x, packQty: v ?? 1 } : x)))} />
+                    <button onClick={() => setBarcodes(barcodes.filter((_, j) => j !== i))} className="flex h-9 w-9 items-center justify-center rounded-lg text-muted transition-colors hover:bg-danger-tint hover:text-danger" aria-label="Remove barcode">
+                      <Trash2 className="h-4 w-4" />
+                    </button>
+                  </div>
+                ))}
+                <p className="px-1 text-[12px] text-muted">Single item = 1 · carton of 24 = 24.</p>
+              </div>
+            )}
+          </Section>
+
+          {/* Existing product: stock on hand and batches */}
+          {p && (
+            <Section icon={<Package className="h-4 w-4" />} title={`In stock: ${fmtQty(p.stockOnHand, p.unit?.code)}`} actions={p.lowStock ? <Badge tone="amber">Low stock</Badge> : undefined}>
+              {(p.batches ?? []).length === 0 ? (
+                <p className="text-sm text-muted">No batches yet — stock arrives with a GRN.</p>
+              ) : (
+                <table className="w-full text-sm">
+                  <thead>
+                    <tr className="text-label text-muted">
+                      <th className="pb-1 text-left font-normal">Batch</th>
+                      <th className="pb-1 text-left font-normal">Expiry</th>
+                      <th className="pb-1 text-right font-normal">Remaining</th>
+                      <th className="pb-1 text-right font-normal">Unit cost</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {p.batches!.map((b) => (
+                      <tr key={b.id} className="border-t border-line/60">
+                        <td className="py-1.5">{b.batchNo ?? '—'}</td>
+                        <td>{fmtDay(b.expiryDate)}</td>
+                        <td className="text-right tabular-nums">{fmtQty(b.qtyRemaining)}</td>
+                        <td className="text-right tabular-nums">{formatMoney(b.unitCost)}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              )}
+            </Section>
+          )}
+        </div>
+
+        <div className="space-y-4">
+          {/* Options */}
+          <Section icon={<Check className="h-4 w-4" />} title="Selling & stock">
+            <div className="-my-1 divide-y divide-line/70">
+              <OptionRow title="Track stock" description="Count stock with sales and GRNs" checked={trackStock} onChange={(v) => setFlag('trackStock', v)} />
+              <OptionRow
+                title="Batches & expiry"
+                description={trackStock ? 'Sell oldest expiry first' : 'Needs “Track stock”'}
+                checked={trackStock && flag('trackBatches')}
+                disabled={!trackStock}
+                onChange={(v) => setFlag('trackBatches', v)}
+              />
+              <OptionRow title="Sold by weight" description="Loose item, weighed" checked={soldByWeight} onChange={toggleWeight}>
+                {soldByWeight && (
+                  <Field label="Scale PLU code" error={formState.errors.pluCode?.message} className="mt-2">
+                    <Input inputMode="numeric" placeholder="Item no. on the scale" {...register('pluCode')} />
+                  </Field>
+                )}
+              </OptionRow>
+              <OptionRow title="Sell on credit" description="Allowed on customer accounts" checked={flag('creditAllowed')} onChange={(v) => setFlag('creditAllowed', v)} />
+              <OptionRow title="Quick key" description="One-tap button on the Sell screen" checked={flag('isFavourite')} onChange={(v) => setFlag('isFavourite', v)} />
+            </div>
+          </Section>
+
+          {/* Reorder & suppliers */}
+          <Section icon={<Truck className="h-4 w-4" />} title="Reorder & suppliers">
             <div className="grid grid-cols-2 gap-3">
-              <Field label="Reorder level">
+              <Field label="Reorder at" hint="0 = off">
                 <NumberInput value={reorder.level} decimals={3} min={0} onChange={(v) => setReorder({ ...reorder, level: v })} />
               </Field>
-              <Field label="Reorder qty">
+              <Field label="Order qty" hint={unitCode ? `in ${unitCode}` : undefined}>
                 <NumberInput value={reorder.qty} decimals={3} min={0} onChange={(v) => setReorder({ ...reorder, qty: v })} />
               </Field>
             </div>
-            <div className="max-h-36 space-y-1 overflow-y-auto rounded-lg border border-line bg-card p-2">
-              {(suppliers.data?.items ?? []).map((s) => (
-                <Checkbox key={s.id} checked={supplierIds.includes(s.id)} onChange={(v) => setSupplierIds(v ? [...supplierIds, s.id] : supplierIds.filter((x) => x !== s.id))} label={s.name} />
-              ))}
-            </div>
-          </div>
-        </section>
-
-        {p && (
-          <section>
-            <h4 className="mb-2 text-label font-semibold text-muted">
-              Stock: {fmtQty(p.stockOnHand, p.unit?.code)} {p.lowStock && <span className="text-warning">(low)</span>}
-            </h4>
-            {(p.batches ?? []).length > 0 && (
-              <table className="w-full text-sm">
-                <thead>
-                  <tr className="text-label text-muted">
-                    <th className="text-left">Batch</th>
-                    <th className="text-left">Expiry</th>
-                    <th className="text-right">Remaining</th>
-                    <th className="text-right">Unit cost</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {p.batches!.map((b) => (
-                    <tr key={b.id} className="border-t border-line/60">
-                      <td className="py-1.5">{b.batchNo ?? '—'}</td>
-                      <td>{fmtDay(b.expiryDate)}</td>
-                      <td className="text-right tabular-nums">{fmtQty(b.qtyRemaining)}</td>
-                      <td className="text-right tabular-nums">{formatMoney(b.unitCost)}</td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            )}
-          </section>
-        )}
+            <SupplierPicker all={suppliers.data?.items ?? []} selected={supplierIds} onChange={setSupplierIds} />
+          </Section>
+        </div>
       </div>
     </Drawer>
+  );
+}
+
+function Section({ icon, title, description, actions, children }: { icon: ReactNode; title: ReactNode; description?: ReactNode; actions?: ReactNode; children: ReactNode }) {
+  return (
+    <section className="rounded-[20px] border border-line p-4">
+      <div className="mb-3 flex items-center justify-between gap-3">
+        <div className="flex min-w-0 items-center gap-2">
+          <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-accent-tint text-accent-dark">{icon}</span>
+          <h4 className="text-[14px] font-medium text-ink">{title}</h4>
+          {description && <span className="text-[12px] text-muted">{description}</span>}
+        </div>
+        {actions && <div className="flex shrink-0 items-center gap-2">{actions}</div>}
+      </div>
+      {children}
+    </section>
+  );
+}
+
+/** One option row: title, short description and a switch; may reveal extra fields. */
+function OptionRow({ title, description, checked, onChange, disabled, children }: { title: string; description: string; checked: boolean; onChange: (v: boolean) => void; disabled?: boolean; children?: ReactNode }) {
+  return (
+    <div className={cn('py-2.5', disabled && 'opacity-55')}>
+      <div className="flex items-center justify-between gap-3">
+        <div className="min-w-0">
+          <p className="text-[13.5px] font-medium text-ink">{title}</p>
+          <p className="text-[12px] leading-snug text-muted">{description}</p>
+        </div>
+        <Switch checked={checked} onChange={onChange} disabled={disabled} />
+      </div>
+      {children}
+    </div>
+  );
+}
+
+/** Profit per unit and margin, with warnings for selling below cost or above MRP. */
+function PriceCheck({ sell, cost, mrp }: { sell: number | null; cost: number | null; mrp: number | null }) {
+  if (!sell) return null;
+  const warnings: string[] = [];
+  if (cost && sell < cost) warnings.push('Below cost — you lose money on each sale.');
+  if (mrp && sell > mrp) warnings.push('Above the MRP.');
+  const profit = cost ? sell - cost : null;
+  return (
+    <div className="mt-3 flex flex-wrap items-center gap-x-5 gap-y-1.5 rounded-xl bg-raised px-3.5 py-2 text-[13px]">
+      {profit !== null ? (
+        <>
+          <span className="text-muted">
+            Profit per unit <span className={cn('font-semibold tabular-nums', profit < 0 ? 'text-danger' : 'text-success')}>{formatMoney(profit)}</span>
+          </span>
+          <span className="text-muted">
+            Margin <span className={cn('font-semibold tabular-nums', profit < 0 ? 'text-danger' : 'text-ink')}>{((profit / sell) * 100).toFixed(1)}%</span>
+          </span>
+        </>
+      ) : (
+        <span className="text-muted">Add the cost price to see the profit and margin.</span>
+      )}
+      {warnings.map((w) => (
+        <span key={w} className="flex items-center gap-1.5 font-medium text-warning">
+          <AlertTriangle className="h-4 w-4" /> {w}
+        </span>
+      ))}
+    </div>
+  );
+}
+
+/** Chosen suppliers as small chips; "Add supplier" opens a searchable popup to pick more. */
+function SupplierPicker({ all, selected, onChange }: { all: { id: string; name: string }[]; selected: string[]; onChange: (ids: string[]) => void }) {
+  const [open, setOpen] = useState(false);
+  const names = new Map(all.map((s) => [s.id, s.name]));
+  return (
+    <div className="mt-3 border-t border-line/70 pt-3">
+      <div className="mb-2 flex items-center justify-between">
+        <p className="text-label text-muted">Supplied by</p>
+        <Button size="sm" variant="secondary" icon={<Plus className="h-3.5 w-3.5" />} onClick={() => setOpen(true)}>
+          {selected.length ? 'Change' : 'Add supplier'}
+        </Button>
+      </div>
+      {selected.length === 0 ? (
+        <p className="text-[12.5px] text-muted">None yet — added automatically by the first GRN.</p>
+      ) : (
+        <div className="flex flex-wrap gap-1.5">
+          {selected.map((id) => (
+            <span key={id} className="inline-flex h-7 items-center gap-1 rounded-full bg-accent-tint pl-3 pr-1 text-[12.5px] font-medium text-accent-dark">
+              {names.get(id) ?? 'Supplier'}
+              <button type="button" onClick={() => onChange(selected.filter((x) => x !== id))} className="rounded-full p-1 hover:bg-accent-soft" aria-label={`Remove ${names.get(id) ?? 'supplier'}`}>
+                <X className="h-3 w-3" />
+              </button>
+            </span>
+          ))}
+        </div>
+      )}
+      {open && <SupplierDialog all={all} initial={selected} onClose={() => setOpen(false)} onDone={(ids) => (onChange(ids), setOpen(false))} />}
+    </div>
+  );
+}
+
+function SupplierDialog({ all, initial, onClose, onDone }: { all: { id: string; name: string }[]; initial: string[]; onClose: () => void; onDone: (ids: string[]) => void }) {
+  const [q, setQ] = useState('');
+  const [picked, setPicked] = useState<string[]>(initial);
+  const shown = useMemo(() => {
+    const s = q.trim().toLowerCase();
+    return all.filter((x) => !s || x.name.toLowerCase().includes(s)).sort((a, b) => a.name.localeCompare(b.name));
+  }, [all, q]);
+  const toggle = (id: string) => setPicked((p) => (p.includes(id) ? p.filter((x) => x !== id) : [...p, id]));
+  return (
+    <Modal
+      open
+      onClose={onClose}
+      title="Who supplies this product?"
+      description="Used to group reorder suggestions by supplier."
+      size="sm"
+      footer={
+        <>
+          <span className="mr-auto text-sm text-muted">{picked.length} selected</span>
+          <Button variant="secondary" onClick={onClose}>
+            Cancel
+          </Button>
+          <Button onClick={() => onDone(picked)}>Done</Button>
+        </>
+      }
+    >
+      <Input autoFocus leading={<Search className="h-4 w-4" />} value={q} onChange={(e) => setQ(e.target.value)} placeholder="Find supplier" />
+      <div className="mt-3 max-h-[50vh] overflow-y-auto rounded-xl border border-line">
+        {all.length === 0 ? (
+          <p className="p-6 text-center text-sm text-muted">No suppliers yet — add them on the Purchases screen.</p>
+        ) : shown.length === 0 ? (
+          <p className="p-6 text-center text-sm text-muted">No supplier matches “{q}”.</p>
+        ) : (
+          shown.map((s) => {
+            const on = picked.includes(s.id);
+            return (
+              <button key={s.id} type="button" onClick={() => toggle(s.id)} className={cn('flex w-full items-center gap-3 border-b border-line/60 px-3.5 py-2.5 text-left text-sm last:border-b-0', on ? 'bg-accent-tint' : 'hover:bg-raised')}>
+                <span className={cn('flex h-4 w-4 shrink-0 items-center justify-center rounded border', on ? 'border-accent bg-accent text-accent-ink' : 'border-line bg-card')}>{on && <Check className="h-3 w-3" />}</span>
+                <span className="font-medium text-ink">{s.name}</span>
+              </button>
+            );
+          })
+        )}
+      </div>
+    </Modal>
   );
 }
