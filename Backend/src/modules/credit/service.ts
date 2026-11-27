@@ -1,0 +1,473 @@
+import { Prisma } from '@prisma/client';
+import { prisma, withTx, type Db } from '../../db/prisma';
+import { audit } from '../../lib/audit';
+import { accountStatus, agingBuckets, billStatus, fifoAllocate, outstanding, type BillLike } from '../../lib/creditMath';
+import { addDays, businessDate, businessRange, dateOnly, ymdOf } from '../../lib/dates';
+import { AppError, conflict, notFound, validation } from '../../lib/errors';
+import { lockCreditAccount, lockSession } from '../../lib/locks';
+import { Approvals } from '../../lib/override';
+import type { Actor } from '../../middleware/auth';
+import { getSettings } from '../settings/service';
+
+const toBill = (b: { id: string; amount: bigint; paidAmount: bigint; returnedAmount: bigint; writtenOff: bigint; dueDate: Date; createdAt: Date; status: string }): BillLike => ({
+  ...b,
+  dueDate: ymdOf(b.dueDate),
+});
+
+const rupees = (c: bigint, symbol: string) => `${symbol} ${(Number(c) / 100).toLocaleString('en-LK', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+
+/** Credit summary of one customer (for receipts, the till and customer screens). */
+export async function creditSnapshot(db: Db, customerId: string) {
+  const acc = await db.creditAccount.findUnique({ where: { customerId } });
+  if (!acc) return null;
+  const settings = await getSettings();
+  const today = businessDate(new Date(), settings.locale.timezone);
+  const bills = (await db.creditBill.findMany({ where: { customerId, status: { in: ['open', 'partial'] } }, orderBy: { dueDate: 'asc' } })).map(toBill);
+  const overdue = bills.filter((b) => b.dueDate < today);
+  return {
+    enabled: acc.enabled,
+    creditLimit: acc.creditLimit,
+    termDays: acc.termDays,
+    balance: acc.balance,
+    available: acc.creditLimit - acc.balance,
+    blocked: acc.blocked,
+    blockedReason: acc.blockedReason,
+    status: accountStatus(acc, bills, today, settings.credit.dueSoonDays),
+    openBills: bills.length,
+    nextDueDate: bills[0]?.dueDate ?? null,
+    overdueAmount: overdue.reduce((a, b) => a + outstanding(b), 0n),
+    oldestOverdueDays: overdue.length ? Math.round((dateOnly(today).getTime() - dateOnly(overdue[0].dueDate).getTime()) / 86_400_000) : 0,
+  };
+}
+
+export async function quickCredit(actor: Actor, body: { name: string; phone: string; nic?: string; address?: string; limit?: number }) {
+  const settings = await getSettings();
+  if (!settings.credit.enabled) throw new AppError('CREDIT_BLOCKED', 'Credit is disabled in settings', { reason: 'disabled' });
+  if (settings.credit.requireNic && !body.nic) throw validation('NIC is required for credit customers', [{ path: 'nic', message: 'required' }]);
+  const approvals = new Approvals(actor);
+  if (body.limit !== undefined && body.limit > settings.credit.defaultLimit) await approvals.require('credit.limit_change');
+  const limit = BigInt(body.limit ?? settings.credit.defaultLimit);
+
+  return withTx(async (tx) => {
+    let customer = await tx.customer.findUnique({ where: { phone: body.phone }, include: { creditAccount: true } });
+    if (customer?.isWalkInDefault) throw validation('This phone belongs to the walk-in record');
+    if (customer?.deletedAt) {
+      customer = await tx.customer.update({ where: { id: customer.id }, data: { deletedAt: null }, include: { creditAccount: true } });
+    }
+    let existing = false;
+    if (customer?.creditAccount) {
+      existing = true;
+    } else {
+      if (!customer) {
+        customer = await tx.customer.create({ data: { name: body.name, phone: body.phone, nic: body.nic, address: body.address }, include: { creditAccount: true } });
+      } else {
+        await tx.customer.update({ where: { id: customer.id }, data: { nic: customer.nic ?? body.nic, address: customer.address ?? body.address } });
+      }
+      await tx.creditAccount.create({ data: { customerId: customer.id, creditLimit: limit, termDays: settings.credit.termDays } });
+      await approvals.consume(tx, `quick_credit:${customer.id}`);
+      await audit(tx, actor, {
+        action: 'credit.account_create',
+        entity: 'customer',
+        entityId: customer.id,
+        after: { name: customer.name, phone: body.phone, limit, termDays: settings.credit.termDays },
+        overrideByUserId: approvals.overrideBy,
+      });
+    }
+    const c = await tx.customer.findUniqueOrThrow({ where: { id: customer!.id } });
+    return { customer: { ...c, credit: await creditSnapshot(tx, c.id) }, existing };
+  });
+}
+
+export interface PaymentBody {
+  amount: number;
+  method: 'cash' | 'card' | 'qr' | 'bank';
+  reference?: string;
+  sessionId?: string;
+  note?: string;
+  allocations?: { billId: string; amount: number }[];
+}
+
+export async function receivePayment(actor: Actor, customerId: string, body: PaymentBody) {
+  const settings = await getSettings();
+  return withTx(async (tx) => {
+    const acc = await lockCreditAccount(tx, customerId);
+    if (!acc) throw notFound('Credit account');
+    const amount = BigInt(body.amount);
+    if (amount <= 0n) throw validation('Amount must be positive');
+    if (!settings.credit.allowAdvance && amount > acc.balance) {
+      throw validation('Payment is more than the outstanding balance', [{ path: 'amount', balance: Number(acc.balance) }]);
+    }
+    if (body.method === 'cash' && body.sessionId) {
+      const s = await lockSession(tx, body.sessionId);
+      if (!s || s.status !== 'open') throw new AppError('SESSION_NOT_OPEN', 'Session is not open');
+    }
+    const bills = await tx.creditBill.findMany({ where: { customerId, status: { in: ['open', 'partial'] } } });
+    let allocations: { billId: string; amount: bigint }[];
+    if (body.allocations?.length) {
+      const byId = new Map(bills.map((b) => [b.id, b]));
+      let sum = 0n;
+      allocations = body.allocations.map((a, i) => {
+        const b = byId.get(a.billId);
+        if (!b) throw validation('Bill is not open for this customer', [{ path: `allocations.${i}.billId` }]);
+        const amt = BigInt(a.amount);
+        if (amt <= 0n || amt > outstanding(b)) throw validation('Allocation exceeds bill outstanding', [{ path: `allocations.${i}.amount`, outstanding: Number(outstanding(b)) }]);
+        sum += amt;
+        return { billId: a.billId, amount: amt };
+      });
+      if (sum > amount) throw validation('Allocations exceed the payment amount');
+    } else {
+      allocations = fifoAllocate(bills.map(toBill), amount).allocations;
+    }
+
+    const payment = await tx.creditPayment.create({
+      data: {
+        customerId,
+        amount,
+        method: body.method,
+        reference: body.reference,
+        sessionId: body.sessionId,
+        receivedBy: actor.userId,
+        note: body.note,
+        allocations: { create: allocations.map((a) => ({ creditBillId: a.billId, amount: a.amount })) },
+      },
+      include: { allocations: true },
+    });
+    for (const a of allocations) {
+      const b = bills.find((x) => x.id === a.billId)!;
+      const paid = b.paidAmount + a.amount;
+      await tx.creditBill.update({ where: { id: b.id }, data: { paidAmount: paid, status: billStatus({ ...b, paidAmount: paid }) } });
+    }
+    const balanceAfter = acc.balance - amount;
+    await tx.creditLedger.create({
+      data: { customerId, type: 'payment', refType: 'credit_payment', refId: payment.id, referenceNo: body.reference, credit: amount, balanceAfter, userId: actor.userId, note: body.note },
+    });
+    await tx.creditAccount.update({ where: { customerId }, data: { balance: balanceAfter } });
+    if (body.method === 'cash' && body.sessionId) {
+      await tx.cashMovement.create({ data: { sessionId: body.sessionId, type: 'credit_collection', amount, reason: 'Credit payment', refId: payment.id, userId: actor.userId } });
+    }
+    await audit(tx, actor, { action: 'credit.payment', entity: 'credit_payment', entityId: payment.id, after: { customerId, amount, method: body.method, allocations } });
+    return { payment, balance: balanceAfter, credit: await creditSnapshot(tx, customerId) };
+  });
+}
+
+export interface AdjustmentBody {
+  type: 'debit' | 'credit' | 'write_off';
+  amount: number;
+  reason: string;
+  billId?: string;
+}
+
+export async function adjust(actor: Actor, customerId: string, body: AdjustmentBody) {
+  const approvals = new Approvals(actor);
+  await approvals.require('credit.adjust');
+  const settings = await getSettings();
+  const today = businessDate(new Date(), settings.locale.timezone);
+  return withTx(async (tx) => {
+    const acc = await lockCreditAccount(tx, customerId);
+    if (!acc) throw notFound('Credit account');
+    const amount = BigInt(body.amount);
+    let balanceAfter: bigint;
+    let entry: Prisma.CreditLedgerUncheckedCreateInput;
+    if (body.type === 'debit') {
+      const bill = await tx.creditBill.create({ data: { customerId, amount, dueDate: dateOnly(addDays(today, acc.term_days)) } });
+      balanceAfter = acc.balance + amount;
+      entry = { customerId, type: 'adjustment', refType: 'credit_bill', refId: bill.id, debit: amount, balanceAfter, userId: actor.userId, note: body.reason };
+    } else {
+      const bills = await tx.creditBill.findMany({ where: { customerId, status: { in: ['open', 'partial'] }, ...(body.billId ? { id: body.billId } : {}) } });
+      if (body.billId && bills.length === 0) throw validation('Bill is not open');
+      const { allocations, unallocated } = fifoAllocate(bills.map(toBill), amount);
+      if (unallocated > 0n) throw validation('Amount is more than the open bills', [{ path: 'amount', maxAmount: Number(amount - unallocated) }]);
+      for (const a of allocations) {
+        const b = bills.find((x) => x.id === a.billId)!;
+        const writtenOff = b.writtenOff + a.amount;
+        await tx.creditBill.update({ where: { id: b.id }, data: { writtenOff, status: billStatus({ ...b, writtenOff }) } });
+      }
+      balanceAfter = acc.balance - amount;
+      entry = {
+        customerId,
+        type: body.type === 'write_off' ? 'write_off' : 'adjustment',
+        refType: 'credit_bill',
+        refId: allocations.map((a) => a.billId).join(','),
+        credit: amount,
+        balanceAfter,
+        userId: actor.userId,
+        note: body.reason,
+      };
+    }
+    const led = await tx.creditLedger.create({ data: entry });
+    await tx.creditAccount.update({ where: { customerId }, data: { balance: balanceAfter } });
+    await approvals.consume(tx, `credit_adjust:${led.id}`);
+    await audit(tx, actor, {
+      action: body.type === 'write_off' ? 'credit.write_off' : 'credit.adjustment',
+      entity: 'credit_account',
+      entityId: customerId,
+      before: { balance: acc.balance },
+      after: { balance: balanceAfter, type: body.type, amount },
+      reason: body.reason,
+      overrideByUserId: approvals.overrideBy,
+    });
+    return { ledgerEntry: led, credit: await creditSnapshot(tx, customerId) };
+  });
+}
+
+export async function updateAccount(
+  actor: Actor,
+  customerId: string,
+  body: { creditLimit?: number; termDays?: number; blocked?: boolean; blockedReason?: string | null; enabled?: boolean },
+) {
+  const approvals = new Approvals(actor);
+  await approvals.require('credit.limit_change');
+  const settings = await getSettings();
+  return withTx(async (tx) => {
+    const customer = await tx.customer.findFirst({ where: { id: customerId, deletedAt: null } });
+    if (!customer) throw notFound('Customer');
+    if (customer.isWalkInDefault) throw validation('Credit is never allowed for the walk-in customer');
+    const before = await lockCreditAccount(tx, customerId);
+    const data = {
+      creditLimit: body.creditLimit !== undefined ? BigInt(body.creditLimit) : undefined,
+      termDays: body.termDays,
+      blocked: body.blocked,
+      blockedReason: body.blocked === false ? null : body.blockedReason,
+      enabled: body.enabled,
+    };
+    const acc = before
+      ? await tx.creditAccount.update({ where: { customerId }, data })
+      : await tx.creditAccount.create({
+          data: { customerId, creditLimit: data.creditLimit ?? BigInt(settings.credit.defaultLimit), termDays: data.termDays ?? settings.credit.termDays, blocked: data.blocked ?? false, blockedReason: data.blockedReason, enabled: data.enabled ?? true },
+        });
+    await approvals.consume(tx, `credit_account:${customerId}`);
+    const actions: string[] = [];
+    if (!before) actions.push('credit.account_create');
+    if (before && body.creditLimit !== undefined && BigInt(body.creditLimit) !== before.credit_limit) actions.push('credit.limit_change');
+    if (before && body.blocked !== undefined && body.blocked !== before.blocked) actions.push(body.blocked ? 'credit.block' : 'credit.unblock');
+    if (actions.length === 0) actions.push('credit.account_update');
+    for (const action of actions) {
+      await audit(tx, actor, { action, entity: 'credit_account', entityId: customerId, before, after: acc, reason: body.blockedReason ?? null, overrideByUserId: approvals.overrideBy });
+    }
+    return { ...acc, ...(await creditSnapshot(tx, customerId)) };
+  });
+}
+
+export async function ledger(customerId: string, from?: string, to?: string) {
+  const settings = await getSettings();
+  const tz = settings.locale.timezone;
+  const where: Prisma.CreditLedgerWhereInput = { customerId };
+  let opening = 0n;
+  if (from || to) {
+    const r = businessRange(from ?? '2000-01-01', to ?? '2999-12-31', tz);
+    where.at = { gte: r.start, lt: r.end };
+    if (from) {
+      const prev = await prisma.creditLedger.findFirst({ where: { customerId, at: { lt: r.start } }, orderBy: [{ at: 'desc' }, { id: 'desc' }] });
+      opening = prev?.balanceAfter ?? 0n;
+    }
+  }
+  const entries = await prisma.creditLedger.findMany({ where, orderBy: [{ at: 'asc' }, { id: 'asc' }] });
+  const customer = await prisma.customer.findUnique({ where: { id: customerId }, select: { id: true, name: true, phone: true } });
+  if (!customer) throw notFound('Customer');
+  return {
+    customer,
+    openingBalance: opening,
+    entries,
+    totals: { debit: entries.reduce((a, e) => a + e.debit, 0n), credit: entries.reduce((a, e) => a + e.credit, 0n) },
+    closingBalance: entries.length ? entries[entries.length - 1].balanceAfter : opening,
+  };
+}
+
+export async function openBills(customerId: string) {
+  const settings = await getSettings();
+  const today = businessDate(new Date(), settings.locale.timezone);
+  const bills = await prisma.creditBill.findMany({
+    where: { customerId, status: { in: ['open', 'partial'] } },
+    orderBy: [{ dueDate: 'asc' }, { createdAt: 'asc' }],
+    include: { sale: { select: { receiptNo: true, businessDate: true, total: true } } },
+  });
+  return bills.map((b) => {
+    const due = ymdOf(b.dueDate);
+    return { ...b, outstanding: outstanding(b), daysPastDue: Math.max(0, Math.round((dateOnly(today).getTime() - b.dueDate.getTime()) / 86_400_000)), overdue: due < today };
+  });
+}
+
+async function allAccounts() {
+  return prisma.creditAccount.findMany({
+    include: { customer: { select: { id: true, name: true, phone: true, deletedAt: true } } },
+  });
+}
+
+async function openBillsByCustomer() {
+  const bills = await prisma.creditBill.findMany({ where: { status: { in: ['open', 'partial'] } } });
+  const m = new Map<string, BillLike[]>();
+  for (const b of bills) {
+    const list = m.get(b.customerId) ?? [];
+    list.push(toBill(b));
+    m.set(b.customerId, list);
+  }
+  return m;
+}
+
+export async function listAccounts(q: { search?: string; status?: string; page: number; pageSize: number; sort?: string }) {
+  const settings = await getSettings();
+  const today = businessDate(new Date(), settings.locale.timezone);
+  const [accounts, billsBy] = await Promise.all([allAccounts(), openBillsByCustomer()]);
+  let rows = accounts
+    .filter((a) => !a.customer.deletedAt)
+    .map((a) => {
+      const bills = billsBy.get(a.customerId) ?? [];
+      const overdue = bills.filter((b) => b.dueDate < today);
+      return {
+        customerId: a.customerId,
+        name: a.customer.name,
+        phone: a.customer.phone,
+        enabled: a.enabled,
+        creditLimit: a.creditLimit,
+        balance: a.balance,
+        available: a.creditLimit - a.balance,
+        termDays: a.termDays,
+        blocked: a.blocked,
+        blockedReason: a.blockedReason,
+        status: accountStatus(a, bills, today, settings.credit.dueSoonDays),
+        openBills: bills.length,
+        nextDueDate: bills.map((b) => b.dueDate).sort()[0] ?? null,
+        overdueAmount: overdue.reduce((s, b) => s + outstanding(b), 0n),
+        utilisationPct: a.creditLimit > 0n ? Number((a.balance * 10000n) / a.creditLimit) / 100 : 0,
+      };
+    });
+  if (q.search) {
+    const s = q.search.toLowerCase();
+    rows = rows.filter((r) => r.name.toLowerCase().includes(s) || (r.phone ?? '').includes(s));
+  }
+  if (q.status) rows = rows.filter((r) => r.status === q.status);
+  const [field, dir] = (q.sort ?? 'balance:desc').split(':');
+  const k = field as keyof (typeof rows)[number];
+  rows.sort((a, b) => {
+    const x = a[k] as any;
+    const y = b[k] as any;
+    const c = x === y ? 0 : x === null ? 1 : y === null ? -1 : x > y ? 1 : -1;
+    return dir === 'desc' ? -c : c;
+  });
+  const total = rows.length;
+  return { items: rows.slice((q.page - 1) * q.pageSize, q.page * q.pageSize), total };
+}
+
+export async function aging() {
+  const settings = await getSettings();
+  const today = businessDate(new Date(), settings.locale.timezone);
+  const [accounts, billsBy] = await Promise.all([allAccounts(), openBillsByCustomer()]);
+  const rows = accounts
+    .map((a) => ({ customerId: a.customerId, name: a.customer.name, phone: a.customer.phone, ...agingBuckets(billsBy.get(a.customerId) ?? [], today) }))
+    .filter((r) => r.total > 0n)
+    .sort((a, b) => (b.total > a.total ? 1 : -1));
+  const totals = agingBuckets([...billsBy.values()].flat(), today);
+  return { asOf: today, buckets: ['current', 'd1_30', 'd31_60', 'd61_90', 'd90plus'], rows, totals };
+}
+
+export async function summary() {
+  const settings = await getSettings();
+  const tz = settings.locale.timezone;
+  const today = businessDate(new Date(), tz);
+  const { items } = await listAccounts({ page: 1, pageSize: 100000 });
+  const r = businessRange(today, today, tz);
+  const [collections, newCredit] = await Promise.all([
+    prisma.creditPayment.aggregate({ where: { createdAt: { gte: r.start, lt: r.end } }, _sum: { amount: true }, _count: true }),
+    prisma.creditBill.aggregate({ where: { createdAt: { gte: r.start, lt: r.end }, saleId: { not: null } }, _sum: { amount: true }, _count: true }),
+  ]);
+  const by = (s: string) => items.filter((i) => i.status === s);
+  return {
+    outstanding: items.reduce((a, i) => a + (i.balance > 0n ? i.balance : 0n), 0n),
+    advances: items.reduce((a, i) => a + (i.balance < 0n ? -i.balance : 0n), 0n),
+    accounts: items.length,
+    withBalance: items.filter((i) => i.balance > 0n).length,
+    overdueCount: by('overdue').length,
+    overdueAmount: items.reduce((a, i) => a + i.overdueAmount, 0n),
+    dueSoonCount: by('due_soon').length,
+    blockedCount: by('blocked').length,
+    nearLimitCount: items.filter((i) => i.utilisationPct >= 90).length,
+    collectionsToday: { amount: collections._sum.amount ?? 0n, count: collections._count },
+    newCreditToday: { amount: newCredit._sum.amount ?? 0n, count: newCredit._count },
+    topDebtors: [...items].sort((a, b) => (b.balance > a.balance ? 1 : -1)).slice(0, 10),
+  };
+}
+
+/** Integrity check: cached balance vs ledger vs bills. */
+export async function verify() {
+  const rows = await prisma.$queryRaw<any[]>`
+    WITH led AS (
+      SELECT customer_id, sum(debit) - sum(credit) AS ledger_sum, count(*) AS n FROM credit_ledger GROUP BY customer_id
+    ), last AS (
+      SELECT DISTINCT ON (customer_id) customer_id, balance_after FROM credit_ledger ORDER BY customer_id, at DESC, id DESC
+    ), bills AS (
+      SELECT customer_id, sum(amount - paid_amount - returned_amount - written_off) AS outstanding FROM credit_bills GROUP BY customer_id
+    ), adv AS (
+      SELECT p.customer_id, sum(p.amount - coalesce(a.alloc, 0)) AS unallocated
+      FROM credit_payments p LEFT JOIN (SELECT payment_id, sum(amount) AS alloc FROM credit_payment_allocations GROUP BY payment_id) a ON a.payment_id = p.id
+      GROUP BY p.customer_id
+    ), chain AS (
+      SELECT customer_id, count(*) FILTER (WHERE balance_after <> running) AS broken FROM (
+        SELECT customer_id, balance_after, sum(debit - credit) OVER (PARTITION BY customer_id ORDER BY at, id) AS running FROM credit_ledger
+      ) x GROUP BY customer_id
+    )
+    SELECT c.customer_id, cu.name, c.balance, coalesce(led.ledger_sum, 0) AS ledger_sum, coalesce(last.balance_after, 0) AS last_balance,
+           coalesce(bills.outstanding, 0) AS bills_outstanding, coalesce(adv.unallocated, 0) AS unallocated_payments,
+           coalesce(chain.broken, 0) AS broken_chain
+    FROM credit_accounts c JOIN customers cu ON cu.id = c.customer_id
+    LEFT JOIN led ON led.customer_id = c.customer_id LEFT JOIN last ON last.customer_id = c.customer_id
+    LEFT JOIN bills ON bills.customer_id = c.customer_id LEFT JOIN adv ON adv.customer_id = c.customer_id
+    LEFT JOIN chain ON chain.customer_id = c.customer_id`;
+  const mismatches = rows
+    .map((r) => {
+      const balance = BigInt(r.balance);
+      const ledgerSum = BigInt(r.ledger_sum);
+      const last = BigInt(r.last_balance);
+      const billsNet = BigInt(r.bills_outstanding) - BigInt(r.unallocated_payments);
+      const problems: string[] = [];
+      if (balance !== ledgerSum) problems.push('balance_vs_ledger_sum');
+      if (balance !== last) problems.push('balance_vs_last_entry');
+      if (balance !== billsNet) problems.push('balance_vs_bills');
+      if (Number(r.broken_chain) > 0) problems.push('running_balance_chain');
+      return { customerId: r.customer_id, name: r.name, balance, ledgerSum, lastBalanceAfter: last, billsOutstanding: BigInt(r.bills_outstanding), unallocatedPayments: BigInt(r.unallocated_payments), problems };
+    })
+    .filter((r) => r.problems.length > 0);
+  return { checkedAccounts: rows.length, ok: mismatches.length === 0, mismatches };
+}
+
+export async function reminderText(customerId: string) {
+  const settings = await getSettings();
+  const customer = await prisma.customer.findUnique({ where: { id: customerId } });
+  if (!customer) throw notFound('Customer');
+  const snap = await creditSnapshot(prisma, customerId);
+  if (!snap) throw notFound('Credit account');
+  const sym = settings.locale.symbol;
+  const overdueText = snap.overdueAmount > 0n ? `${rupees(snap.overdueAmount, sym)} is overdue (${snap.oldestOverdueDays} days). ` : '';
+  const vars: Record<string, string> = {
+    name: customer.name,
+    shop: settings.shop.name,
+    shopPhone: settings.shop.phone,
+    balance: rupees(snap.balance, sym),
+    overdue: rupees(snap.overdueAmount, sym),
+    overdueText,
+    dueDate: snap.nextDueDate ?? businessDate(new Date(), settings.locale.timezone),
+    limit: rupees(snap.creditLimit, sym),
+  };
+  const text = settings.credit.reminderTemplate.replace(/\{(\w+)\}/g, (_, k: string) => vars[k] ?? `{${k}}`).replace(/\s+/g, ' ').trim();
+  return { customerId, phone: customer.phone, text, variables: vars };
+}
+
+/** Nightly: cache account status (ok / due_soon / overdue / blocked). */
+export async function refreshAccountStatuses() {
+  const settings = await getSettings();
+  const today = businessDate(new Date(), settings.locale.timezone);
+  const [accounts, billsBy] = await Promise.all([allAccounts(), openBillsByCustomer()]);
+  let changed = 0;
+  for (const a of accounts) {
+    const status = accountStatus(a, billsBy.get(a.customerId) ?? [], today, settings.credit.dueSoonDays);
+    if (status !== a.status) {
+      await prisma.creditAccount.update({ where: { customerId: a.customerId }, data: { status } });
+      changed++;
+    }
+  }
+  return { accounts: accounts.length, changed };
+}
+
+export async function ensureNoCreditOnWalkIn(customerId: string) {
+  const c = await prisma.customer.findUnique({ where: { id: customerId } });
+  if (c?.isWalkInDefault) throw conflict('Credit is never allowed for the walk-in customer');
+}

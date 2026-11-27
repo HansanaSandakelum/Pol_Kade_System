@@ -1,0 +1,134 @@
+import fs from 'node:fs';
+import express, { Router } from 'express';
+import cors from 'cors';
+import helmet from 'helmet';
+import pinoHttp from 'pino-http';
+import swaggerUi from 'swagger-ui-express';
+import { OpenApiGeneratorV31 } from '@asteasolutions/zod-to-openapi';
+import { env } from './config/env';
+import { registry } from './lib/http';
+import { logger } from './lib/logger';
+import { errorHandler, notFoundHandler } from './middleware/errorHandler';
+import { maintenanceGuard } from './middleware/maintenance';
+import { requestId } from './middleware/requestId';
+import { authRouter } from './modules/auth/routes';
+import { backupRouter } from './modules/backup/routes';
+import {
+  brandsRouter,
+  categoriesRouter,
+  customerGroupsRouter,
+  expenseCategoriesRouter,
+  outletsRouter,
+  registersRouter,
+  taxClassesRouter,
+  unitsRouter,
+} from './modules/catalog.routes';
+import { creditRouter } from './modules/credit/routes';
+import { customersRouter } from './modules/customers/routes';
+import { expensesRouter } from './modules/expenses/routes';
+import { giftCardsRouter } from './modules/giftCards/routes';
+import { grnsRouter } from './modules/grns/routes';
+import { healthRouter } from './modules/health/routes';
+import { inventoryRouter } from './modules/inventory/routes';
+import { productsRouter } from './modules/products/routes';
+import { promotionsRouter } from './modules/promotions/routes';
+import { purchaseOrdersRouter } from './modules/purchaseOrders/routes';
+import { reportsRouter } from './modules/reports/routes';
+import { rolesRouter } from './modules/roles/routes';
+import { heldBillsRouter, salesRouter } from './modules/sales/routes';
+import { sessionsRouter } from './modules/sessions/routes';
+import { settingsRouter } from './modules/settings/routes';
+import { supplierReturnsRouter } from './modules/supplierReturns/routes';
+import { suppliersRouter } from './modules/suppliers/routes';
+import { usersRouter } from './modules/users/routes';
+
+export function buildOpenApi() {
+  return new OpenApiGeneratorV31(registry.definitions).generateDocument({
+    openapi: '3.1.0',
+    info: {
+      title: 'GrocerEase POS API',
+      version: env.version,
+      description:
+        'Local offline REST API for the GrocerEase POS. Money is integer cents (LKR), quantities have up to 3 decimals. ' +
+        'Success: `{ data, meta? }`. Error: `{ error: { code, message, details } }`.',
+    },
+    servers: [{ url: `http://localhost:${env.PORT}` }],
+  });
+}
+
+export function buildApp() {
+  const app = express();
+  app.disable('x-powered-by');
+  app.set('trust proxy', false);
+  app.set('query parser', 'extended');
+
+  app.use(requestId);
+  app.use(
+    pinoHttp({
+      logger,
+      genReqId: (req) => (req as any).id,
+      autoLogging: { ignore: (req) => req.url === '/api/v1/health' },
+      customLogLevel: (_req, res, err) => (err || res.statusCode >= 500 ? 'error' : res.statusCode >= 400 ? 'warn' : 'info'),
+    }),
+  );
+  app.use(helmet({ contentSecurityPolicy: false, crossOriginResourcePolicy: { policy: 'cross-origin' } }));
+  app.use(
+    cors({
+      origin: (origin, cb) => {
+        // Electron file:// pages send Origin "null" (or none at all).
+        if (!origin || origin === 'null' || origin.startsWith('file://')) return cb(null, true);
+        if (env.corsOrigins.includes(origin)) return cb(null, true);
+        if (env.NODE_ENV !== 'production' && /^http:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/.test(origin)) return cb(null, true);
+        return cb(null, false);
+      },
+      exposedHeaders: ['X-Access-Token', 'X-Request-Id', 'Content-Disposition', 'Idempotent-Replay'],
+    }),
+  );
+  app.use(express.json({ limit: '1mb' }));
+  app.use(maintenanceGuard);
+
+  fs.mkdirSync(env.UPLOAD_DIR, { recursive: true });
+  app.use('/uploads', express.static(env.UPLOAD_DIR, { fallthrough: false, index: false, dotfiles: 'deny', maxAge: '7d' }));
+
+  const api = Router();
+  api.use('/health', healthRouter);
+  api.use('/auth', authRouter);
+  api.use('/users', usersRouter);
+  api.use('/roles', rolesRouter);
+  api.use('/outlets', outletsRouter);
+  api.use('/registers', registersRouter);
+  api.use('/register-sessions', sessionsRouter);
+  api.use('/settings', settingsRouter);
+  api.use('/products', productsRouter);
+  api.use('/categories', categoriesRouter);
+  api.use('/brands', brandsRouter);
+  api.use('/units', unitsRouter);
+  api.use('/tax-classes', taxClassesRouter);
+  api.use('/promotions', promotionsRouter);
+  api.use('/customer-groups', customerGroupsRouter);
+  api.use('/sales', salesRouter);
+  api.use('/held-bills', heldBillsRouter);
+  api.use('/customers', customersRouter);
+  api.use('/credit', creditRouter);
+  api.use('/gift-cards', giftCardsRouter);
+  api.use('/inventory', inventoryRouter);
+  api.use('/suppliers', suppliersRouter);
+  api.use('/purchase-orders', purchaseOrdersRouter);
+  api.use('/grns', grnsRouter);
+  api.use('/supplier-returns', supplierReturnsRouter);
+  api.use('/expenses', expensesRouter);
+  api.use('/expense-categories', expenseCategoriesRouter);
+  api.use('/reports', reportsRouter);
+  api.use('/backup', backupRouter);
+  app.use('/api/v1', api);
+
+  if (env.ENABLE_DOCS) {
+    const doc = buildOpenApi();
+    app.get('/docs/openapi.json', (_req, res) => res.json(doc));
+    app.use('/docs', swaggerUi.serve, swaggerUi.setup(doc, { customSiteTitle: 'GrocerEase POS API' }));
+  }
+
+  app.use(notFoundHandler);
+  app.use(errorHandler);
+  return app;
+}

@@ -1,0 +1,25 @@
+appId: lk.grocerease.pos
+productName: GrocerEase POS
+directories:
+  buildResources: build
+  output: dist
+files:
+  - 'out/**/*'
+  - 'package.json'
+  - '!**/*.map'
+win:
+  icon: build/icon.png
+  target:
+    - target: nsis
+      arch: [x64]
+  executableName: GrocerEasePOS
+  artifactName: GrocerEase-POS-Setup-${version}.${ext}
+nsis:
+  oneClick: false
+  perMachine: true
+  allowToChangeInstallationDirectory: true
+  createDesktopShortcut: always
+  createStartMenuShortcut: true
+  shortcutName: GrocerEase POS
+  runAfterFinish: true
+npmRebuild: false

@@ -1,0 +1,1118 @@
+// GrocerEase POS — database schema
+// Conventions: snake_case tables/columns, camelCase in code, UUID v7 ids,
+// money = BIGINT cents, quantities = NUMERIC(14,3), timestamps = timestamptz.
+// Check constraints, partial indexes and immutability triggers live in
+// migrations/0002_constraints (Prisma cannot express them).
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+// ───────────────────────── Enums ─────────────────────────
+
+enum PriceType {
+  retail
+  wholesale
+}
+
+enum PromotionType {
+  percent
+  amount
+  buy_x_get_y
+  multi_buy
+}
+
+enum CreditBillStatus {
+  open
+  partial
+  paid
+  written_off
+  voided
+}
+
+enum CreditLedgerType {
+  sale
+  payment
+  return
+  adjustment
+  write_off
+}
+
+enum LoyaltyTxType {
+  earn
+  redeem
+  adjust
+  expire
+}
+
+enum SessionStatus {
+  open
+  closed
+}
+
+enum CashMovementType {
+  in
+  out
+  expense
+  credit_collection
+  refund
+}
+
+enum SaleStatus {
+  completed
+  voided
+  partially_returned
+  returned
+}
+
+enum PaymentMethod {
+  cash
+  card
+  credit
+  qr
+  bank
+  gift_card
+  store_credit
+  loyalty
+}
+
+enum StockMovementType {
+  sale
+  return
+  grn
+  adjustment
+  transfer_out
+  transfer_in
+  stock_take
+  supplier_return
+  void
+}
+
+enum AdjustmentReason {
+  damaged
+  expired
+  theft
+  own_use
+  correction
+}
+
+enum StockTakeStatus {
+  counting
+  submitted
+  approved
+  cancelled
+}
+
+enum TransferStatus {
+  draft
+  dispatched
+  received
+  cancelled
+}
+
+enum PoStatus {
+  draft
+  ordered
+  dispatched
+  partially_received
+  received
+  cancelled
+}
+
+enum PayStatus {
+  unpaid
+  partial
+  paid
+}
+
+enum BackupStatus {
+  running
+  success
+  failed
+}
+
+enum BackupType {
+  scheduled
+  manual
+  pre_restore
+}
+
+enum SupplierLedgerType {
+  grn
+  payment
+  return
+  adjustment
+}
+
+// ─────────────────── Organisation & security ───────────────────
+
+model Outlet {
+  id        String     @id @default(uuid(7)) @db.Uuid
+  code      String     @unique
+  name      String
+  address   String?
+  phone     String?
+  timezone  String     @default("Asia/Colombo")
+  createdAt DateTime   @default(now()) @map("created_at") @db.Timestamptz(6)
+  registers Register[]
+  users     User[]
+
+  @@map("outlets")
+}
+
+model Register {
+  id                 String            @id @default(uuid(7)) @db.Uuid
+  outletId           String            @map("outlet_id") @db.Uuid
+  code               String            @unique
+  name               String
+  receiptPrinterHint String?           @map("receipt_printer_hint")
+  active             Boolean           @default(true)
+  createdAt          DateTime          @default(now()) @map("created_at") @db.Timestamptz(6)
+  outlet             Outlet            @relation(fields: [outletId], references: [id], onDelete: Restrict)
+  sessions           RegisterSession[]
+  receiptSequences   ReceiptSequence[]
+
+  @@map("registers")
+}
+
+model Role {
+  id          String   @id @default(uuid(7)) @db.Uuid
+  name        String   @unique
+  isSystem    Boolean  @default(false) @map("is_system")
+  permissions String[]
+  createdAt   DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  users       User[]
+
+  @@map("roles")
+}
+
+model User {
+  id                 String    @id @default(uuid(7)) @db.Uuid
+  name               String
+  username           String    @unique
+  passwordHash       String    @map("password_hash")
+  pinHash            String?   @map("pin_hash")
+  pinFingerprint     String?   @unique @map("pin_fingerprint") // HMAC of PIN — enforces unique PINs
+  roleId             String    @map("role_id") @db.Uuid
+  outletId           String?   @map("outlet_id") @db.Uuid
+  active             Boolean   @default(true)
+  mustChangePassword Boolean   @default(false) @map("must_change_password")
+  failedPinCount     Int       @default(0) @map("failed_pin_count")
+  lockedUntil        DateTime? @map("locked_until") @db.Timestamptz(6)
+  lastLoginAt        DateTime? @map("last_login_at") @db.Timestamptz(6)
+  createdAt          DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt          DateTime  @updatedAt @map("updated_at") @db.Timestamptz(6)
+  deletedAt          DateTime? @map("deleted_at") @db.Timestamptz(6)
+  role               Role      @relation(fields: [roleId], references: [id], onDelete: Restrict)
+  outlet             Outlet?   @relation(fields: [outletId], references: [id], onDelete: Restrict)
+
+  @@map("users")
+}
+
+model Setting {
+  id        Int      @id @default(1)
+  data      Json     @default("{}")
+  updatedAt DateTime @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
+  updatedBy String?  @map("updated_by") @db.Uuid
+
+  @@map("settings")
+}
+
+model AuditLog {
+  id               String   @id @default(uuid(7)) @db.Uuid
+  at               DateTime @default(now()) @db.Timestamptz(6)
+  userId           String?  @map("user_id") @db.Uuid
+  overrideByUserId String?  @map("override_by_user_id") @db.Uuid
+  action           String
+  entity           String?
+  entityId         String?  @map("entity_id")
+  registerId       String?  @map("register_id") @db.Uuid
+  ip               String?
+  before           Json?
+  after            Json?
+  reason           String?
+
+  @@index([at])
+  @@index([userId, at])
+  @@index([action, at])
+  @@map("audit_logs")
+}
+
+model ReceiptSequence {
+  registerId   String   @map("register_id") @db.Uuid
+  businessDate DateTime @map("business_date") @db.Date
+  lastSeq      Int      @default(0) @map("last_seq")
+  register     Register @relation(fields: [registerId], references: [id], onDelete: Restrict)
+
+  @@id([registerId, businessDate])
+  @@map("receipt_sequences")
+}
+
+model OverrideToken {
+  jti        String    @id
+  userId     String    @map("user_id") @db.Uuid
+  permission String
+  expiresAt  DateTime  @map("expires_at") @db.Timestamptz(6)
+  usedAt     DateTime? @map("used_at") @db.Timestamptz(6)
+  usedFor    String?   @map("used_for")
+  createdAt  DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  @@map("override_tokens")
+}
+
+model IdempotencyKey {
+  key        String   @id
+  scope      String
+  statusCode Int      @map("status_code")
+  response   Json
+  createdAt  DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  @@index([createdAt])
+  @@map("idempotency_keys")
+}
+
+// ───────────────────────── Catalog ─────────────────────────
+
+model Category {
+  id            String     @id @default(uuid(7)) @db.Uuid
+  parentId      String?    @map("parent_id") @db.Uuid
+  name          String
+  nameSi        String?    @map("name_si")
+  nameTa        String?    @map("name_ta")
+  sort          Int        @default(0)
+  creditAllowed Boolean    @default(true) @map("credit_allowed")
+  createdAt     DateTime   @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt     DateTime   @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
+  deletedAt     DateTime?  @map("deleted_at") @db.Timestamptz(6)
+  parent        Category?  @relation("CategoryTree", fields: [parentId], references: [id], onDelete: Restrict)
+  children      Category[] @relation("CategoryTree")
+  products      Product[]
+
+  @@map("categories")
+}
+
+model Brand {
+  id        String    @id @default(uuid(7)) @db.Uuid
+  name      String    @unique
+  createdAt DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+  deletedAt DateTime? @map("deleted_at") @db.Timestamptz(6)
+  products  Product[]
+
+  @@map("brands")
+}
+
+model Unit {
+  id        String    @id @default(uuid(7)) @db.Uuid
+  code      String    @unique
+  name      String
+  decimals  Int       @default(0)
+  createdAt DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+  products  Product[]
+
+  @@map("units")
+}
+
+model TaxClass {
+  id        String    @id @default(uuid(7)) @db.Uuid
+  name      String    @unique
+  rateBp    Int       @map("rate_bp")
+  createdAt DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+  products  Product[]
+
+  @@map("tax_classes")
+}
+
+model Product {
+  id             String             @id @default(uuid(7)) @db.Uuid
+  sku            String             @unique
+  name           String
+  nameSi         String?            @map("name_si")
+  nameTa         String?            @map("name_ta")
+  categoryId     String?            @map("category_id") @db.Uuid
+  brandId        String?            @map("brand_id") @db.Uuid
+  unitId         String?            @map("unit_id") @db.Uuid
+  soldByWeight   Boolean            @default(false) @map("sold_by_weight")
+  pluCode        String?            @unique @map("plu_code")
+  costPrice      BigInt             @default(0) @map("cost_price")
+  sellingPrice   BigInt             @map("selling_price")
+  mrp            BigInt?
+  wholesalePrice BigInt?            @map("wholesale_price")
+  taxClassId     String?            @map("tax_class_id") @db.Uuid
+  reorderLevel   Decimal            @default(0) @map("reorder_level") @db.Decimal(14, 3)
+  reorderQty     Decimal            @default(0) @map("reorder_qty") @db.Decimal(14, 3)
+  trackStock     Boolean            @default(true) @map("track_stock")
+  trackBatches   Boolean            @default(false) @map("track_batches")
+  creditAllowed  Boolean            @default(true) @map("credit_allowed")
+  imagePath      String?            @map("image_path")
+  isFavourite    Boolean            @default(false) @map("is_favourite")
+  active         Boolean            @default(true)
+  createdAt      DateTime           @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt      DateTime           @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
+  deletedAt      DateTime?          @map("deleted_at") @db.Timestamptz(6)
+  category       Category?          @relation(fields: [categoryId], references: [id], onDelete: Restrict)
+  brand          Brand?             @relation(fields: [brandId], references: [id], onDelete: Restrict)
+  unit           Unit?              @relation(fields: [unitId], references: [id], onDelete: Restrict)
+  taxClass       TaxClass?          @relation(fields: [taxClassId], references: [id], onDelete: Restrict)
+  barcodes       ProductBarcode[]
+  suppliers      ProductSupplier[]
+  stockLevels    StockLevel[]
+  promoTargets   PromotionTarget[]
+
+  @@index([updatedAt])
+  @@index([categoryId])
+  @@index([name])
+  @@map("products")
+}
+
+model ProductBarcode {
+  id        String   @id @default(uuid(7)) @db.Uuid
+  productId String   @map("product_id") @db.Uuid
+  code      String   @unique
+  packQty   Decimal  @default(1) @map("pack_qty") @db.Decimal(14, 3)
+  product   Product  @relation(fields: [productId], references: [id], onDelete: Cascade)
+
+  @@index([productId])
+  @@map("product_barcodes")
+}
+
+model ProductSupplier {
+  productId   String   @map("product_id") @db.Uuid
+  supplierId  String   @map("supplier_id") @db.Uuid
+  supplierSku String?  @map("supplier_sku")
+  lastCost    BigInt?  @map("last_cost")
+  product     Product  @relation(fields: [productId], references: [id], onDelete: Cascade)
+  supplier    Supplier @relation(fields: [supplierId], references: [id], onDelete: Cascade)
+
+  @@id([productId, supplierId])
+  @@map("product_suppliers")
+}
+
+model CustomerGroup {
+  id         String     @id @default(uuid(7)) @db.Uuid
+  name       String     @unique
+  priceType  PriceType  @default(retail) @map("price_type")
+  discountBp Int        @default(0) @map("discount_bp")
+  createdAt  DateTime   @default(now()) @map("created_at") @db.Timestamptz(6)
+  customers  Customer[]
+
+  @@map("customer_groups")
+}
+
+model Promotion {
+  id          String            @id @default(uuid(7)) @db.Uuid
+  name        String
+  type        PromotionType
+  value       BigInt            @default(0) // percent → basis points; amount → cents per unit
+  buyQty      Int?              @map("buy_qty")
+  getQty      Int?              @map("get_qty")
+  bundleQty   Int?              @map("bundle_qty")
+  bundlePrice BigInt?           @map("bundle_price")
+  startsAt    DateTime?         @map("starts_at") @db.Timestamptz(6)
+  endsAt      DateTime?         @map("ends_at") @db.Timestamptz(6)
+  active      Boolean           @default(true)
+  priority    Int               @default(0)
+  createdAt   DateTime          @default(now()) @map("created_at") @db.Timestamptz(6)
+  targets     PromotionTarget[]
+
+  @@map("promotions")
+}
+
+model PromotionTarget {
+  id          String    @id @default(uuid(7)) @db.Uuid
+  promotionId String    @map("promotion_id") @db.Uuid
+  productId   String?   @map("product_id") @db.Uuid
+  categoryId  String?   @map("category_id") @db.Uuid
+  promotion   Promotion @relation(fields: [promotionId], references: [id], onDelete: Cascade)
+  product     Product?  @relation(fields: [productId], references: [id], onDelete: Cascade)
+
+  @@index([promotionId])
+  @@index([productId])
+  @@index([categoryId])
+  @@map("promotion_targets")
+}
+
+// ─────────────── Customers, credit, loyalty, gift cards ───────────────
+
+model Customer {
+  id              String         @id @default(uuid(7)) @db.Uuid
+  name            String
+  phone           String?        @unique
+  email           String?
+  nic             String?
+  address         String?
+  groupId         String?        @map("group_id") @db.Uuid
+  loyaltyPoints   Int            @default(0) @map("loyalty_points")
+  notes           String?
+  birthday        DateTime?      @db.Date
+  idPhotoPath     String?        @map("id_photo_path")
+  isWalkInDefault Boolean        @default(false) @map("is_walk_in_default")
+  createdAt       DateTime       @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt       DateTime       @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
+  deletedAt       DateTime?      @map("deleted_at") @db.Timestamptz(6)
+  group           CustomerGroup? @relation(fields: [groupId], references: [id], onDelete: Restrict)
+  creditAccount   CreditAccount?
+  creditBills     CreditBill[]
+  sales           Sale[]
+
+  @@index([name])
+  @@map("customers")
+}
+
+model CreditAccount {
+  customerId    String   @id @map("customer_id") @db.Uuid
+  enabled       Boolean  @default(true)
+  creditLimit   BigInt   @map("credit_limit")
+  termDays      Int      @map("term_days")
+  blocked       Boolean  @default(false)
+  blockedReason String?  @map("blocked_reason")
+  balance       BigInt   @default(0)
+  status        String   @default("ok") // cached by nightly job: ok|due_soon|overdue|blocked
+  createdAt     DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt     DateTime @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
+  customer      Customer @relation(fields: [customerId], references: [id], onDelete: Restrict)
+
+  @@map("credit_accounts")
+}
+
+model CreditBill {
+  id             String                    @id @default(uuid(7)) @db.Uuid
+  customerId     String                    @map("customer_id") @db.Uuid
+  saleId         String?                   @unique @map("sale_id") @db.Uuid
+  amount         BigInt
+  paidAmount     BigInt                    @default(0) @map("paid_amount")
+  returnedAmount BigInt                    @default(0) @map("returned_amount")
+  writtenOff     BigInt                    @default(0) @map("written_off")
+  dueDate        DateTime                  @map("due_date") @db.Date
+  status         CreditBillStatus          @default(open)
+  createdAt      DateTime                  @default(now()) @map("created_at") @db.Timestamptz(6)
+  customer       Customer                  @relation(fields: [customerId], references: [id], onDelete: Restrict)
+  sale           Sale?                     @relation(fields: [saleId], references: [id], onDelete: Restrict)
+  allocations    CreditPaymentAllocation[]
+
+  @@index([customerId, status, dueDate])
+  @@index([status, dueDate])
+  @@map("credit_bills")
+}
+
+model CreditPayment {
+  id          String                    @id @default(uuid(7)) @db.Uuid
+  customerId  String                    @map("customer_id") @db.Uuid
+  amount      BigInt
+  method      PaymentMethod
+  reference   String?
+  sessionId   String?                   @map("session_id") @db.Uuid
+  receivedBy  String                    @map("received_by") @db.Uuid
+  note        String?
+  createdAt   DateTime                  @default(now()) @map("created_at") @db.Timestamptz(6)
+  allocations CreditPaymentAllocation[]
+
+  @@index([customerId, createdAt])
+  @@index([createdAt])
+  @@map("credit_payments")
+}
+
+model CreditPaymentAllocation {
+  id           String        @id @default(uuid(7)) @db.Uuid
+  paymentId    String        @map("payment_id") @db.Uuid
+  creditBillId String        @map("credit_bill_id") @db.Uuid
+  amount       BigInt
+  payment      CreditPayment @relation(fields: [paymentId], references: [id], onDelete: Restrict)
+  creditBill   CreditBill    @relation(fields: [creditBillId], references: [id], onDelete: Restrict)
+
+  @@index([creditBillId])
+  @@map("credit_payment_allocations")
+}
+
+model CreditLedger {
+  id           String           @id @default(uuid(7)) @db.Uuid
+  customerId   String           @map("customer_id") @db.Uuid
+  at           DateTime         @default(now()) @db.Timestamptz(6)
+  type         CreditLedgerType
+  refType      String?          @map("ref_type")
+  refId        String?          @map("ref_id")
+  referenceNo  String?          @map("reference_no")
+  debit        BigInt           @default(0)
+  credit       BigInt           @default(0)
+  balanceAfter BigInt           @map("balance_after")
+  userId       String?          @map("user_id") @db.Uuid
+  note         String?
+
+  @@index([customerId, at])
+  @@index([at])
+  @@map("credit_ledger")
+}
+
+model LoyaltyTransaction {
+  id         String        @id @default(uuid(7)) @db.Uuid
+  customerId String        @map("customer_id") @db.Uuid
+  saleId     String?       @map("sale_id") @db.Uuid
+  points     Int
+  type       LoyaltyTxType
+  note       String?
+  at         DateTime      @default(now()) @db.Timestamptz(6)
+
+  @@index([customerId, at])
+  @@map("loyalty_transactions")
+}
+
+model GiftCard {
+  id           String                @id @default(uuid(7)) @db.Uuid
+  code         String                @unique
+  initialValue BigInt                @map("initial_value")
+  balance      BigInt
+  expiresAt    DateTime?             @map("expires_at") @db.Timestamptz(6)
+  active       Boolean               @default(true)
+  isStoreCredit Boolean              @default(false) @map("is_store_credit")
+  customerId   String?               @map("customer_id") @db.Uuid
+  createdAt    DateTime              @default(now()) @map("created_at") @db.Timestamptz(6)
+  transactions GiftCardTransaction[]
+
+  @@map("gift_cards")
+}
+
+model GiftCardTransaction {
+  id           String   @id @default(uuid(7)) @db.Uuid
+  giftCardId   String   @map("gift_card_id") @db.Uuid
+  amount       BigInt // + load / − redeem
+  balanceAfter BigInt   @map("balance_after")
+  refType      String?  @map("ref_type")
+  refId        String?  @map("ref_id")
+  userId       String?  @map("user_id") @db.Uuid
+  at           DateTime @default(now()) @db.Timestamptz(6)
+  giftCard     GiftCard @relation(fields: [giftCardId], references: [id], onDelete: Restrict)
+
+  @@index([giftCardId, at])
+  @@map("gift_card_transactions")
+}
+
+// ─────────────── Register sessions & sales ───────────────
+
+model RegisterSession {
+  id             String         @id @default(uuid(7)) @db.Uuid
+  registerId     String         @map("register_id") @db.Uuid
+  openedBy       String         @map("opened_by") @db.Uuid
+  openedAt       DateTime       @default(now()) @map("opened_at") @db.Timestamptz(6)
+  businessDate   DateTime       @map("business_date") @db.Date
+  openingFloat   BigInt         @map("opening_float")
+  openingDenoms  Json?          @map("opening_denoms")
+  closedBy       String?        @map("closed_by") @db.Uuid
+  closedAt       DateTime?      @map("closed_at") @db.Timestamptz(6)
+  expectedCash   BigInt?        @map("expected_cash")
+  countedCash    BigInt?        @map("counted_cash")
+  countedDenoms  Json?          @map("counted_denoms")
+  variance       BigInt?
+  note           String?
+  zReport        Json?          @map("z_report")
+  status         SessionStatus  @default(open)
+  register       Register       @relation(fields: [registerId], references: [id], onDelete: Restrict)
+  cashMovements  CashMovement[]
+  sales          Sale[]
+
+  @@index([registerId, openedAt])
+  @@index([businessDate])
+  @@map("register_sessions")
+}
+
+model CashMovement {
+  id        String           @id @default(uuid(7)) @db.Uuid
+  sessionId String           @map("session_id") @db.Uuid
+  type      CashMovementType
+  amount    BigInt
+  reason    String?
+  refId     String?          @map("ref_id")
+  userId    String           @map("user_id") @db.Uuid
+  at        DateTime         @default(now()) @db.Timestamptz(6)
+  session   RegisterSession  @relation(fields: [sessionId], references: [id], onDelete: Restrict)
+
+  @@index([sessionId])
+  @@map("cash_movements")
+}
+
+model Sale {
+  id                 String          @id @default(uuid(7)) @db.Uuid
+  clientSaleId       String          @unique @map("client_sale_id")
+  receiptNo          String          @unique @map("receipt_no")
+  outletId           String          @map("outlet_id") @db.Uuid
+  registerId         String          @map("register_id") @db.Uuid
+  sessionId          String          @map("session_id") @db.Uuid
+  businessDate       DateTime        @map("business_date") @db.Date
+  cashierId          String          @map("cashier_id") @db.Uuid
+  customerId         String?         @map("customer_id") @db.Uuid
+  subtotal           BigInt
+  lineDiscountTotal  BigInt          @default(0) @map("line_discount_total")
+  cartDiscountTotal  BigInt          @default(0) @map("cart_discount_total")
+  promoDiscountTotal BigInt          @default(0) @map("promo_discount_total")
+  taxTotal           BigInt          @default(0) @map("tax_total")
+  rounding           BigInt          @default(0)
+  total              BigInt
+  costTotal          BigInt          @default(0) @map("cost_total")
+  paidTotal          BigInt          @map("paid_total")
+  changeGiven        BigInt          @default(0) @map("change_given")
+  itemCount          Decimal         @default(0) @map("item_count") @db.Decimal(14, 3)
+  loyaltyEarned      Int             @default(0) @map("loyalty_earned")
+  status             SaleStatus      @default(completed)
+  voidReason         String?         @map("void_reason")
+  voidedBy           String?         @map("voided_by") @db.Uuid
+  voidedAt           DateTime?       @map("voided_at") @db.Timestamptz(6)
+  overrideBy         String?         @map("override_by") @db.Uuid
+  note               String?
+  createdAt          DateTime        @default(now()) @map("created_at") @db.Timestamptz(6)
+  session            RegisterSession @relation(fields: [sessionId], references: [id], onDelete: Restrict)
+  customer           Customer?       @relation(fields: [customerId], references: [id], onDelete: Restrict)
+  lines              SaleLine[]
+  payments           SalePayment[]
+  returns            Return[]
+  creditBill         CreditBill?
+
+  @@index([businessDate])
+  @@index([customerId])
+  @@index([sessionId])
+  @@index([cashierId, businessDate])
+  @@index([createdAt])
+  @@map("sales")
+}
+
+model SaleLine {
+  id                String     @id @default(uuid(7)) @db.Uuid
+  saleId            String     @map("sale_id") @db.Uuid
+  lineNo            Int        @map("line_no")
+  productId         String?    @map("product_id") @db.Uuid
+  nameSnapshot      String     @map("name_snapshot")
+  barcodeScanned    String?    @map("barcode_scanned")
+  qty               Decimal    @db.Decimal(14, 3)
+  unitPrice         BigInt     @map("unit_price")
+  originalPrice     BigInt     @map("original_price")
+  lineDiscount      BigInt     @default(0) @map("line_discount")
+  cartDiscountAlloc BigInt     @default(0) @map("cart_discount_alloc")
+  promoDiscount     BigInt     @default(0) @map("promo_discount")
+  promotionId       String?    @map("promotion_id") @db.Uuid
+  taxRateBp         Int        @default(0) @map("tax_rate_bp")
+  taxAmount         BigInt     @default(0) @map("tax_amount")
+  lineTotal         BigInt     @map("line_total")
+  unitCost          BigInt     @default(0) @map("unit_cost")
+  costTotal         BigInt     @default(0) @map("cost_total")
+  returnedQty       Decimal    @default(0) @map("returned_qty") @db.Decimal(14, 3)
+  batchAllocations  Json?      @map("batch_allocations")
+  creditAllowed     Boolean    @default(true) @map("credit_allowed")
+  note              String?
+  sale              Sale       @relation(fields: [saleId], references: [id], onDelete: Restrict)
+  returnLines       ReturnLine[]
+
+  @@unique([saleId, lineNo])
+  @@index([productId])
+  @@map("sale_lines")
+}
+
+model SalePayment {
+  id         String        @id @default(uuid(7)) @db.Uuid
+  saleId     String        @map("sale_id") @db.Uuid
+  method     PaymentMethod
+  amount     BigInt
+  tendered   BigInt?
+  change     BigInt        @default(0)
+  reference  String?
+  giftCardId String?       @map("gift_card_id") @db.Uuid
+  sale       Sale          @relation(fields: [saleId], references: [id], onDelete: Restrict)
+
+  @@index([saleId])
+  @@map("sale_payments")
+}
+
+model Return {
+  id           String        @id @default(uuid(7)) @db.Uuid
+  saleId       String        @map("sale_id") @db.Uuid
+  receiptNo    String        @unique @map("receipt_no")
+  sessionId    String?       @map("session_id") @db.Uuid
+  businessDate DateTime      @map("business_date") @db.Date
+  userId       String        @map("user_id") @db.Uuid
+  overrideBy   String?       @map("override_by") @db.Uuid
+  reason       String
+  refundMethod String        @map("refund_method")
+  refundTotal  BigInt        @map("refund_total")
+  costTotal    BigInt        @default(0) @map("cost_total")
+  taxTotal     BigInt        @default(0) @map("tax_total")
+  refundBreakdown Json?      @map("refund_breakdown")
+  restock      Boolean
+  createdAt    DateTime      @default(now()) @map("created_at") @db.Timestamptz(6)
+  sale         Sale          @relation(fields: [saleId], references: [id], onDelete: Restrict)
+  lines        ReturnLine[]
+
+  @@index([businessDate])
+  @@index([sessionId])
+  @@map("returns")
+}
+
+model ReturnLine {
+  id           String   @id @default(uuid(7)) @db.Uuid
+  returnId     String   @map("return_id") @db.Uuid
+  saleLineId   String   @map("sale_line_id") @db.Uuid
+  qty          Decimal  @db.Decimal(14, 3)
+  refundAmount BigInt   @map("refund_amount")
+  costAmount   BigInt   @default(0) @map("cost_amount")
+  taxAmount    BigInt   @default(0) @map("tax_amount")
+  restocked    Boolean
+  ret          Return   @relation(fields: [returnId], references: [id], onDelete: Restrict)
+  saleLine     SaleLine @relation(fields: [saleLineId], references: [id], onDelete: Restrict)
+
+  @@index([saleLineId])
+  @@map("return_lines")
+}
+
+model HeldBill {
+  id         String   @id @default(uuid(7)) @db.Uuid
+  registerId String   @map("register_id") @db.Uuid
+  userId     String   @map("user_id") @db.Uuid
+  label      String?
+  customerId String?  @map("customer_id") @db.Uuid
+  payload    Json
+  createdAt  DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  @@index([registerId])
+  @@map("held_bills")
+}
+
+// ─────────────── Inventory & purchasing ───────────────
+
+model StockLevel {
+  productId String  @map("product_id") @db.Uuid
+  outletId  String  @map("outlet_id") @db.Uuid
+  qty       Decimal @default(0) @db.Decimal(14, 3)
+  product   Product @relation(fields: [productId], references: [id], onDelete: Restrict)
+
+  @@id([productId, outletId])
+  @@map("stock_levels")
+}
+
+model StockBatch {
+  id           String    @id @default(uuid(7)) @db.Uuid
+  productId    String    @map("product_id") @db.Uuid
+  outletId     String    @map("outlet_id") @db.Uuid
+  batchNo      String?   @map("batch_no")
+  expiryDate   DateTime? @map("expiry_date") @db.Date
+  unitCost     BigInt    @map("unit_cost")
+  qtyReceived  Decimal   @map("qty_received") @db.Decimal(14, 3)
+  qtyRemaining Decimal   @map("qty_remaining") @db.Decimal(14, 3)
+  grnLineId    String?   @map("grn_line_id") @db.Uuid
+  createdAt    DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  @@index([productId, outletId])
+  @@map("stock_batches")
+}
+
+model StockMovement {
+  id           String            @id @default(uuid(7)) @db.Uuid
+  productId    String            @map("product_id") @db.Uuid
+  outletId     String            @map("outlet_id") @db.Uuid
+  batchId      String?           @map("batch_id") @db.Uuid
+  type         StockMovementType
+  qty          Decimal           @db.Decimal(14, 3)
+  unitCost     BigInt            @default(0) @map("unit_cost")
+  balanceAfter Decimal           @map("balance_after") @db.Decimal(14, 3)
+  refType      String?           @map("ref_type")
+  refId        String?           @map("ref_id")
+  userId       String?           @map("user_id") @db.Uuid
+  at           DateTime          @default(now()) @db.Timestamptz(6)
+
+  @@index([productId, at])
+  @@index([at])
+  @@index([refType, refId])
+  @@map("stock_movements")
+}
+
+model StockAdjustment {
+  id        String                @id @default(uuid(7)) @db.Uuid
+  outletId  String                @map("outlet_id") @db.Uuid
+  reason    AdjustmentReason
+  note      String?
+  userId    String                @map("user_id") @db.Uuid
+  overrideBy String?              @map("override_by") @db.Uuid
+  valueTotal BigInt               @default(0) @map("value_total")
+  createdAt DateTime              @default(now()) @map("created_at") @db.Timestamptz(6)
+  lines     StockAdjustmentLine[]
+
+  @@index([createdAt])
+  @@map("stock_adjustments")
+}
+
+model StockAdjustmentLine {
+  id           String          @id @default(uuid(7)) @db.Uuid
+  adjustmentId String          @map("adjustment_id") @db.Uuid
+  productId    String          @map("product_id") @db.Uuid
+  qty          Decimal         @db.Decimal(14, 3) // signed
+  unitCost     BigInt          @map("unit_cost")
+  value        BigInt
+  adjustment   StockAdjustment @relation(fields: [adjustmentId], references: [id], onDelete: Restrict)
+
+  @@map("stock_adjustment_lines")
+}
+
+model StockTake {
+  id         String          @id @default(uuid(7)) @db.Uuid
+  outletId   String          @map("outlet_id") @db.Uuid
+  scope      Json?
+  status     StockTakeStatus @default(counting)
+  note       String?
+  createdBy  String          @map("created_by") @db.Uuid
+  approvedBy String?         @map("approved_by") @db.Uuid
+  createdAt  DateTime        @default(now()) @map("created_at") @db.Timestamptz(6)
+  approvedAt DateTime?       @map("approved_at") @db.Timestamptz(6)
+  lines      StockTakeLine[]
+
+  @@map("stock_takes")
+}
+
+model StockTakeLine {
+  id            String    @id @default(uuid(7)) @db.Uuid
+  stockTakeId   String    @map("stock_take_id") @db.Uuid
+  productId     String    @map("product_id") @db.Uuid
+  systemQty     Decimal   @map("system_qty") @db.Decimal(14, 3)
+  countedQty    Decimal?  @map("counted_qty") @db.Decimal(14, 3)
+  variance      Decimal?  @db.Decimal(14, 3)
+  varianceValue BigInt?   @map("variance_value")
+  stockTake     StockTake @relation(fields: [stockTakeId], references: [id], onDelete: Cascade)
+
+  @@unique([stockTakeId, productId])
+  @@map("stock_take_lines")
+}
+
+model StockTransfer {
+  id           String              @id @default(uuid(7)) @db.Uuid
+  transferNo   String              @unique @map("transfer_no")
+  fromOutletId String              @map("from_outlet_id") @db.Uuid
+  toOutletId   String              @map("to_outlet_id") @db.Uuid
+  status       TransferStatus      @default(draft)
+  note         String?
+  createdBy    String              @map("created_by") @db.Uuid
+  dispatchedBy String?             @map("dispatched_by") @db.Uuid
+  dispatchedAt DateTime?           @map("dispatched_at") @db.Timestamptz(6)
+  receivedBy   String?             @map("received_by") @db.Uuid
+  receivedAt   DateTime?           @map("received_at") @db.Timestamptz(6)
+  createdAt    DateTime            @default(now()) @map("created_at") @db.Timestamptz(6)
+  lines        StockTransferLine[]
+
+  @@map("stock_transfers")
+}
+
+model StockTransferLine {
+  id               String        @id @default(uuid(7)) @db.Uuid
+  transferId       String        @map("transfer_id") @db.Uuid
+  productId        String        @map("product_id") @db.Uuid
+  qty              Decimal       @db.Decimal(14, 3)
+  batchAllocations Json?         @map("batch_allocations")
+  transfer         StockTransfer @relation(fields: [transferId], references: [id], onDelete: Cascade)
+
+  @@map("stock_transfer_lines")
+}
+
+model Supplier {
+  id              String            @id @default(uuid(7)) @db.Uuid
+  name            String
+  contactPerson   String?           @map("contact_person")
+  phone           String?
+  email           String?
+  address         String?
+  paymentTermDays Int               @default(30) @map("payment_term_days")
+  balance         BigInt            @default(0)
+  createdAt       DateTime          @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt       DateTime          @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
+  deletedAt       DateTime?         @map("deleted_at") @db.Timestamptz(6)
+  products        ProductSupplier[]
+
+  @@map("suppliers")
+}
+
+model PurchaseOrder {
+  id           String              @id @default(uuid(7)) @db.Uuid
+  poNo         String              @unique @map("po_no")
+  supplierId   String              @map("supplier_id") @db.Uuid
+  outletId     String              @map("outlet_id") @db.Uuid
+  status       PoStatus            @default(draft)
+  expectedDate DateTime?           @map("expected_date") @db.Date
+  notes        String?
+  total        BigInt              @default(0)
+  createdBy    String              @map("created_by") @db.Uuid
+  createdAt    DateTime            @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt    DateTime            @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
+  lines        PurchaseOrderLine[]
+
+  @@map("purchase_orders")
+}
+
+model PurchaseOrderLine {
+  id          String        @id @default(uuid(7)) @db.Uuid
+  poId        String        @map("po_id") @db.Uuid
+  productId   String        @map("product_id") @db.Uuid
+  qtyOrdered  Decimal       @map("qty_ordered") @db.Decimal(14, 3)
+  qtyReceived Decimal       @default(0) @map("qty_received") @db.Decimal(14, 3)
+  unitCost    BigInt        @map("unit_cost")
+  po          PurchaseOrder @relation(fields: [poId], references: [id], onDelete: Cascade)
+
+  @@map("purchase_order_lines")
+}
+
+model Grn {
+  id          String    @id @default(uuid(7)) @db.Uuid
+  grnNo       String    @unique @map("grn_no")
+  supplierId  String    @map("supplier_id") @db.Uuid
+  poId        String?   @map("po_id") @db.Uuid
+  outletId    String    @map("outlet_id") @db.Uuid
+  invoiceNo   String?   @map("invoice_no")
+  invoiceDate DateTime? @map("invoice_date") @db.Date
+  dueDate     DateTime? @map("due_date") @db.Date
+  subtotal    BigInt
+  discount    BigInt    @default(0)
+  total       BigInt
+  paidAmount  BigInt    @default(0) @map("paid_amount")
+  returnedAmount BigInt @default(0) @map("returned_amount")
+  status      PayStatus @default(unpaid)
+  receivedBy  String    @map("received_by") @db.Uuid
+  createdAt   DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+  lines       GrnLine[]
+
+  @@index([supplierId, createdAt])
+  @@index([createdAt])
+  @@map("grns")
+}
+
+model GrnLine {
+  id              String    @id @default(uuid(7)) @db.Uuid
+  grnId           String    @map("grn_id") @db.Uuid
+  productId       String    @map("product_id") @db.Uuid
+  qty             Decimal   @db.Decimal(14, 3)
+  freeQty         Decimal   @default(0) @map("free_qty") @db.Decimal(14, 3)
+  unitCost        BigInt    @map("unit_cost")
+  lineTotal       BigInt    @map("line_total")
+  batchNo         String?   @map("batch_no")
+  expiryDate      DateTime? @map("expiry_date") @db.Date
+  newSellingPrice BigInt?   @map("new_selling_price")
+  grn             Grn       @relation(fields: [grnId], references: [id], onDelete: Restrict)
+
+  @@map("grn_lines")
+}
+
+model SupplierReturn {
+  id         String               @id @default(uuid(7)) @db.Uuid
+  returnNo   String               @unique @map("return_no")
+  supplierId String               @map("supplier_id") @db.Uuid
+  outletId   String               @map("outlet_id") @db.Uuid
+  grnId      String?              @map("grn_id") @db.Uuid
+  reason     String
+  total      BigInt
+  userId     String               @map("user_id") @db.Uuid
+  createdAt  DateTime             @default(now()) @map("created_at") @db.Timestamptz(6)
+  lines      SupplierReturnLine[]
+
+  @@map("supplier_returns")
+}
+
+model SupplierReturnLine {
+  id               String         @id @default(uuid(7)) @db.Uuid
+  supplierReturnId String         @map("supplier_return_id") @db.Uuid
+  productId        String         @map("product_id") @db.Uuid
+  qty              Decimal        @db.Decimal(14, 3)
+  unitCost         BigInt         @map("unit_cost")
+  lineTotal        BigInt         @map("line_total")
+  batchAllocations Json?          @map("batch_allocations")
+  supplierReturn   SupplierReturn @relation(fields: [supplierReturnId], references: [id], onDelete: Restrict)
+
+  @@map("supplier_return_lines")
+}
+
+model SupplierPayment {
+  id          String                      @id @default(uuid(7)) @db.Uuid
+  supplierId  String                      @map("supplier_id") @db.Uuid
+  amount      BigInt
+  method      PaymentMethod
+  reference   String?
+  sessionId   String?                     @map("session_id") @db.Uuid
+  note        String?
+  userId      String                      @map("user_id") @db.Uuid
+  createdAt   DateTime                    @default(now()) @map("created_at") @db.Timestamptz(6)
+  allocations SupplierPaymentAllocation[]
+
+  @@map("supplier_payments")
+}
+
+model SupplierPaymentAllocation {
+  id        String          @id @default(uuid(7)) @db.Uuid
+  paymentId String          @map("payment_id") @db.Uuid
+  grnId     String          @map("grn_id") @db.Uuid
+  amount    BigInt
+  payment   SupplierPayment @relation(fields: [paymentId], references: [id], onDelete: Restrict)
+
+  @@map("supplier_payment_allocations")
+}
+
+model SupplierLedger {
+  id           String             @id @default(uuid(7)) @db.Uuid
+  supplierId   String             @map("supplier_id") @db.Uuid
+  at           DateTime           @default(now()) @db.Timestamptz(6)
+  type         SupplierLedgerType
+  refType      String?            @map("ref_type")
+  refId        String?            @map("ref_id")
+  referenceNo  String?            @map("reference_no")
+  debit        BigInt             @default(0) // reduces what we owe (payment/return)
+  credit       BigInt             @default(0) // increases what we owe (GRN)
+  balanceAfter BigInt             @map("balance_after")
+  userId       String?            @map("user_id") @db.Uuid
+  note         String?
+
+  @@index([supplierId, at])
+  @@map("supplier_ledger")
+}
+
+// ─────────────── Expenses & backups ───────────────
+
+model ExpenseCategory {
+  id        String    @id @default(uuid(7)) @db.Uuid
+  name      String    @unique
+  createdAt DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+  expenses  Expense[]
+
+  @@map("expense_categories")
+}
+
+model Expense {
+  id                String          @id @default(uuid(7)) @db.Uuid
+  categoryId        String          @map("category_id") @db.Uuid
+  amount            BigInt
+  method            PaymentMethod
+  paidFromSessionId String?         @map("paid_from_session_id") @db.Uuid
+  note              String?
+  attachmentPath    String?         @map("attachment_path")
+  userId            String          @map("user_id") @db.Uuid
+  businessDate      DateTime        @map("business_date") @db.Date
+  createdAt         DateTime        @default(now()) @map("created_at") @db.Timestamptz(6)
+  deletedAt         DateTime?       @map("deleted_at") @db.Timestamptz(6)
+  category          ExpenseCategory @relation(fields: [categoryId], references: [id], onDelete: Restrict)
+
+  @@index([businessDate])
+  @@map("expenses")
+}
+
+model BackupLog {
+  id         String       @id @default(uuid(7)) @db.Uuid
+  fileName   String       @map("file_name")
+  sizeBytes  BigInt?      @map("size_bytes")
+  startedAt  DateTime     @default(now()) @map("started_at") @db.Timestamptz(6)
+  finishedAt DateTime?    @map("finished_at") @db.Timestamptz(6)
+  status     BackupStatus
+  error      String?
+  type       BackupType
+
+  @@index([startedAt])
+  @@map("backup_logs")
+}
+
+// Atomic counters for document numbers (GRN, PO, returns, transfers …)
+model DocSequence {
+  key     String @id
+  lastSeq Int    @default(0) @map("last_seq")
+
+  @@map("doc_sequences")
+}

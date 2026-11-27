@@ -1,0 +1,316 @@
+import { useEffect, useRef } from 'react';
+import { useQuery } from '@tanstack/react-query';
+import { Ban, ClipboardList, History, Keyboard, PauseCircle, PlayCircle, Printer, ScanSearch, Undo2, User, UserRoundSearch, WifiOff } from 'lucide-react';
+import { Spinner } from '@renderer/components/ui';
+import { cn } from '@renderer/lib/cn';
+import { formatMoney } from '@renderer/lib/money';
+import { customersApi } from '@renderer/api/customers';
+import { heldBillsApi } from '@renderer/api/sales';
+import { useCurrentSession, useSettingsData } from '@renderer/hooks/useAppData';
+import { useCartStore, estimateLine } from '@renderer/stores/cartStore';
+import { useConnectionStore } from '@renderer/stores/connectionStore';
+import { useConfigStore } from '@renderer/stores/configStore';
+import { useUiStore } from '@renderer/stores/uiStore';
+import { ScannerDetector } from '@renderer/lib/scanner';
+import type { RegisterSession } from '@renderer/types/api';
+import { saleReceiptHtml } from '../receipts/templates';
+import { printReceiptHtml } from '../receipts/print';
+import { OpenRegisterPanel } from '../session/SessionPages';
+import { BillTable } from './BillTable';
+import { CheckoutPanel, type CheckoutPanelHandle } from './CheckoutPanel';
+import { ItemPickerDialog } from './ItemPickerDialog';
+import { Kbd } from './Kbd';
+import { PaymentModal } from './PaymentModal';
+import { QuickSearch, type QuickSearchHandle } from './QuickSearch';
+import { CustomerDialog } from './CustomerDialogs';
+import { ReturnsDialog, ShiftSalesDialog } from './ReturnsAndHistory';
+import { CartDiscountDialog, HoldDialog, LineEditDialog, MiscItemDialog, PriceCheckDialog, RecallDialog, VoidCartDialog, WeightDialog } from './SellDialogs';
+import { SELL_SHORTCUTS } from './quickShortcuts';
+import { useSellUi } from './sellStore';
+import { useAddToCart } from './useAddToCart';
+import { useLiveQuote } from './useQuote';
+
+export function SellPage() {
+  const session = useCurrentSession();
+  if (session.isLoading) return <Spinner className="h-full" label="Checking register…" />;
+  if (!session.data) return <OpenRegisterPanel />;
+  return <SellScreen session={session.data} />;
+}
+
+/** Quick sell screen: keyboard-first, billing and payment on one screen. F1 lists every shortcut. */
+function SellScreen({ session }: { session: RegisterSession }) {
+  const settings = useSettingsData();
+  const cfg = useConfigStore((s) => s.config);
+  const online = useConnectionStore((s) => s.status === 'online');
+  const shortcutsOpen = useUiStore((s) => s.shortcutsOpen);
+  const searchRef = useRef<QuickSearchHandle>(null);
+  const checkoutRef = useRef<CheckoutPanelHandle>(null);
+  const ui = useSellUi();
+  const cart = useCartStore();
+  const { scan } = useAddToCart();
+  useLiveQuote();
+
+  const customerId = cart.customer && !cart.customer.isWalkIn ? cart.customer.id : null;
+  const customer = useQuery({ queryKey: ['customer', customerId], queryFn: () => customersApi.get(customerId!), enabled: !!customerId, staleTime: 10_000 });
+  const credit = cart.quote?.customer?.credit ?? customer.data?.credit ?? null;
+  const held = useQuery({ queryKey: ['held-bills'], queryFn: heldBillsApi.list, staleTime: 30_000 });
+  const heldCount = held.data?.length ?? 0;
+  const named = cart.customer && !cart.customer.isWalkIn;
+  const empty = cart.lines.length === 0;
+
+  const focusSearch = () => setTimeout(() => searchRef.current?.focus(), 0);
+  const reprint = () => {
+    const s = useSellUi.getState().lastSale;
+    if (s && settings) void printReceiptHtml(saleReceiptHtml(s, settings, cfg.receiptWidthMm));
+  };
+
+  // Barcode scanner bursts, caught in the capture phase so a scan can never land in (and submit) the cash / card field.
+  useEffect(() => {
+    const detector = new ScannerDetector();
+    const onKey = (e: KeyboardEvent) => {
+      if (useSellUi.getState().dialog || useUiStore.getState().shortcutsOpen) return detector.reset();
+      const target = e.target as HTMLElement;
+      if (target.id === 'quick-search') return detector.reset(); // the scan box handles its own Enter
+      const inInput = target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.tagName === 'SELECT';
+      const r = detector.feed(e.key, e.timeStamp);
+      if (r.code) {
+        e.preventDefault();
+        e.stopPropagation();
+        if (inInput) checkoutRef.current?.cancelTyping();
+        void scan(r.code);
+        searchRef.current?.focus();
+      } else if (r.isBurst) {
+        e.preventDefault();
+        e.stopPropagation();
+      }
+    };
+    window.addEventListener('keydown', onKey, true);
+    return () => window.removeEventListener('keydown', onKey, true);
+  }, [scan]);
+
+  // Global keyboard shortcuts (only while no popup is open).
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      const st = useSellUi.getState();
+      if (st.dialog || useUiStore.getState().shortcutsOpen) return;
+      const target = e.target as HTMLElement;
+      const inInput = target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.tagName === 'SELECT';
+      const inSearch = target.id === 'quick-search';
+      const c = useCartStore.getState();
+      const sel = c.selectedLineId;
+      const has = c.lines.length > 0;
+      const ctrl = e.ctrlKey || e.metaKey;
+      if (e.defaultPrevented) return;
+
+      const fkeys: Record<string, () => void> = {
+        F1: () => useUiStore.getState().setShortcutsOpen(true),
+        F2: () => st.open('picker', { pickerQuery: inSearch ? (target as HTMLInputElement).value.replace(/^\s*\d{1,3}\s*[*xX]\s*/, '').trim() : '' }),
+        F3: () => st.open('customer'),
+        F4: () => sel && st.open('line', { lineFocus: 'qty' }),
+        F5: () => sel && st.open('line', { lineFocus: 'discount' }),
+        F6: () => has && st.open('cartDiscount'),
+        F7: () => has && online && st.open('pay'),
+        F8: () => checkoutRef.current?.focusCash(),
+        F9: () => checkoutRef.current?.focusCard(),
+        F10: () => checkoutRef.current?.submit(),
+        F11: () => has && st.open('hold'),
+        F12: () => st.open('recall'),
+      };
+      if (fkeys[e.key] && !ctrl && !e.altKey) {
+        e.preventDefault();
+        fkeys[e.key]();
+        return;
+      }
+
+      if (ctrl && !e.altKey) {
+        const k = e.key.toLowerCase();
+        const cmds: Record<string, () => void> = {
+          enter: () => checkoutRef.current?.submit(),
+          delete: () => has && st.open('void'),
+          p: reprint,
+          f: () => st.open('priceCheck'),
+          b: () => st.open('returns'),
+          h: () => st.open('history'),
+          m: () => st.open('misc'),
+        };
+        if (cmds[k]) {
+          e.preventDefault();
+          cmds[k]();
+        }
+        return;
+      }
+
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        searchRef.current?.clear();
+        searchRef.current?.focus();
+        return;
+      }
+
+      // Bill-line keys work when the scan box is empty or nothing is focused.
+      const lineKeys = !inInput || (inSearch && (target as HTMLInputElement).value === '');
+      if (!lineKeys) return;
+      if (e.key === 'ArrowUp') return (e.preventDefault(), c.moveSelection(-1));
+      if (e.key === 'ArrowDown') return (e.preventDefault(), c.moveSelection(1));
+      if (sel && (e.key === '+' || e.key === '=' || e.key === '-')) {
+        e.preventDefault();
+        const line = c.lines.find((l) => l.lineId === sel);
+        c.changeQty(sel, (e.key === '-' ? -1 : 1) * (line?.soldByWeight ? 0.1 : 1));
+        return;
+      }
+      if (sel && e.key === 'Delete') {
+        e.preventDefault();
+        c.removeLine(sel);
+        return;
+      }
+      if (!inInput && e.key.length === 1 && /[a-z0-9]/i.test(e.key) && !e.altKey) searchRef.current?.focus();
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [settings, cfg.receiptWidthMm, online]);
+
+  // Focus the scan box again after popups close.
+  useEffect(() => {
+    if (!ui.dialog && !shortcutsOpen) searchRef.current?.focus();
+  }, [ui.dialog, shortcutsOpen]);
+
+  // Customer display.
+  useEffect(() => {
+    if (!window.pos || !cfg.customerDisplay) return;
+    const last = cart.lines.find((l) => l.lineId === cart.selectedLineId) ?? cart.lines[cart.lines.length - 1];
+    window.pos.display.update({
+      shopName: settings?.shop.name ?? '',
+      currencySymbol: settings?.locale.symbol ?? 'Rs.',
+      state: cart.lines.length ? 'cart' : 'idle',
+      lines: cart.lines.map((l, i) => ({ name: l.name, qty: l.qty, total: cart.quote?.lines.find((q) => q.key === i)?.lineTotal ?? estimateLine(l) })),
+      lastItem: last ? { name: last.name, qty: last.qty, total: estimateLine(last) } : null,
+      total: cart.quote?.total ?? cart.lines.reduce((a, l) => a + estimateLine(l), 0),
+    });
+  }, [cart.lines, cart.quote, cart.selectedLineId, cfg.customerDisplay, settings]);
+  useEffect(() => {
+    if (window.pos && cfg.customerDisplay) window.pos.display.open();
+  }, [cfg.customerDisplay]);
+
+  const hints = SELL_SHORTCUTS.filter((s) => s.primary);
+
+  return (
+    <div className="flex h-full select-none flex-col gap-3 overflow-hidden p-4">
+      {!online && (
+        <div className="flex shrink-0 items-center gap-2 rounded-xl bg-danger-tint px-4 py-2 text-sm font-medium text-danger">
+          <WifiOff className="h-4 w-4" /> The POS server is offline — checkout is blocked until it reconnects. The bill is kept.
+        </div>
+      )}
+
+      {/* Top bar */}
+      <div className="no-scrollbar flex shrink-0 items-center gap-2 overflow-x-auto">
+        <Pill onClick={() => ui.open('customer')} className="min-w-0">
+          {named ? <User className="h-4 w-4 shrink-0 text-accent" /> : <UserRoundSearch className="h-4 w-4 shrink-0 text-muted" />}
+          <span className="max-w-[200px] truncate">{named ? cart.customer!.name : 'Walk-in customer'}</span>
+          {credit && <span className="text-[11px] font-medium text-muted">owes {formatMoney(credit.balance)}</span>}
+          <Kbd>F3</Kbd>
+        </Pill>
+        <span className="inline-flex h-10 shrink-0 items-center gap-2 whitespace-nowrap rounded-full border border-line bg-card px-4 text-xs font-semibold text-ink">
+          <span className="h-2 w-2 rounded-full bg-success" />
+          {session.register?.name ?? 'Register'} open
+          {session.salesCount !== undefined && <span className="text-muted">· {session.salesCount} {session.salesCount === 1 ? 'sale' : 'sales'}</span>}
+        </span>
+        <Pill onClick={() => ui.open('recall')} className={heldCount > 0 ? 'border-warning/50 bg-warning-tint text-warning' : ''}>
+          <PlayCircle className="h-4 w-4" /> Held ({heldCount}) <Kbd>F12</Kbd>
+        </Pill>
+
+        <div className="flex-1" />
+
+        <Pill onClick={() => ui.open('hold')} disabled={empty}>
+          <PauseCircle className="h-4 w-4" /> Hold <Kbd>F11</Kbd>
+        </Pill>
+        <Pill onClick={() => ui.open('void')} disabled={empty} className="hover:border-danger/50 hover:text-danger">
+          <Ban className="h-4 w-4 text-danger" /> Void <Kbd>Ctrl+Del</Kbd>
+        </Pill>
+        <IconPill label="Misc item (Ctrl+M)" onClick={() => ui.open('misc')}>
+          <ClipboardList className="h-4 w-4" />
+        </IconPill>
+        <IconPill label="Price check (Ctrl+F)" onClick={() => ui.open('priceCheck')}>
+          <ScanSearch className="h-4 w-4" />
+        </IconPill>
+        <IconPill label="Returns (Ctrl+B)" onClick={() => ui.open('returns')}>
+          <Undo2 className="h-4 w-4" />
+        </IconPill>
+        <IconPill label="Reprint last receipt (Ctrl+P)" onClick={reprint} disabled={!ui.lastSale}>
+          <Printer className="h-4 w-4" />
+        </IconPill>
+        <IconPill label="Shift sales (Ctrl+H)" onClick={() => ui.open('history')}>
+          <History className="h-4 w-4" />
+        </IconPill>
+        <IconPill label="Keyboard shortcuts (F1)" onClick={() => useUiStore.getState().setShortcutsOpen(true)}>
+          <Keyboard className="h-4 w-4" />
+        </IconPill>
+      </div>
+
+      {/* Main: scan + bill | checkout */}
+      <div className="grid min-h-0 flex-1 grid-cols-[minmax(0,1fr)_410px] gap-3 p-0.5 2xl:grid-cols-[minmax(0,1fr)_460px]">
+        <div className="flex min-h-0 min-w-0 flex-col gap-2.5">
+          <QuickSearch ref={searchRef} onEmptyEnter={() => !empty && checkoutRef.current?.focusCash()} onOpenPicker={(q) => ui.open('picker', { pickerQuery: q })} />
+          <BillTable onAfterAction={focusSearch} />
+        </div>
+        <CheckoutPanel ref={checkoutRef} sessionId={session.id} online={online} credit={credit} onDone={focusSearch} />
+      </div>
+
+      {/* Shortcut hint bar */}
+      <div className="flex shrink-0 flex-wrap items-center gap-1.5 text-[11px] text-muted">
+        {hints.map((s) => (
+          <span key={s.keys} className="inline-flex items-center gap-1 whitespace-nowrap rounded-lg bg-ink/[0.05] px-2 py-1">
+            <kbd className="font-mono font-bold text-ink">{s.keys}</kbd> {s.hint ?? s.label}
+          </span>
+        ))}
+      </div>
+
+      <PaymentModal sessionId={session.id} />
+      <ItemPickerDialog />
+      <LineEditDialog />
+      <WeightDialog />
+      <CartDiscountDialog />
+      <MiscItemDialog />
+      <PriceCheckDialog />
+      <HoldDialog />
+      <RecallDialog />
+      <VoidCartDialog />
+      <CustomerDialog />
+      <ReturnsDialog />
+      <ShiftSalesDialog />
+    </div>
+  );
+}
+
+function Pill({ onClick, disabled, className, children }: { onClick: () => void; disabled?: boolean; className?: string; children: React.ReactNode }) {
+  return (
+    <button
+      type="button"
+      tabIndex={-1}
+      onClick={onClick}
+      disabled={disabled}
+      className={cn(
+        'inline-flex h-10 shrink-0 items-center gap-2 whitespace-nowrap rounded-full border border-line bg-card px-4 text-xs font-semibold text-ink transition-colors hover:bg-raised disabled:opacity-40 disabled:hover:bg-card',
+        className,
+      )}
+    >
+      {children}
+    </button>
+  );
+}
+
+function IconPill({ label, onClick, disabled, children }: { label: string; onClick: () => void; disabled?: boolean; children: React.ReactNode }) {
+  return (
+    <button
+      type="button"
+      tabIndex={-1}
+      onClick={onClick}
+      disabled={disabled}
+      title={label}
+      aria-label={label}
+      className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full border border-line bg-card text-muted transition-colors hover:bg-raised hover:text-ink disabled:opacity-40"
+    >
+      {children}
+    </button>
+  );
+}

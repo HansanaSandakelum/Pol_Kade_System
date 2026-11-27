@@ -1,0 +1,76 @@
+{
+  "name": "grocerease-pos-api",
+  "version": "1.0.0",
+  "description": "GrocerEase POS — local offline REST API (Node.js + PostgreSQL) for a single-till grocery shop",
+  "private": true,
+  "type": "commonjs",
+  "main": "dist/src/server.js",
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "dev": "tsx watch src/server.ts",
+    "build": "prisma generate && tsc -p tsconfig.build.json",
+    "start": "node dist/src/server.js",
+    "lint": "eslint .",
+    "format": "prettier --write .",
+    "typecheck": "tsc --noEmit",
+    "db:migrate": "prisma migrate deploy",
+    "db:migrate:dev": "prisma migrate dev",
+    "db:seed": "tsx prisma/seed.ts",
+    "db:seed:demo": "tsx prisma/seed-demo.ts",
+    "db:reset": "prisma migrate reset --force --skip-seed",
+    "gen:secret": "node -e \"console.log(require('crypto').randomBytes(48).toString('base64url'))\"",
+    "test": "vitest run --coverage",
+    "test:watch": "vitest",
+    "service:install": "node dist/scripts/install-service.js",
+    "service:uninstall": "node dist/scripts/uninstall-service.js"
+  },
+  "prisma": {
+    "seed": "tsx prisma/seed.ts"
+  },
+  "dependencies": {
+    "@asteasolutions/zod-to-openapi": "7.3.4",
+    "@prisma/client": "6.19.0",
+    "argon2": "0.44.0",
+    "cors": "2.8.5",
+    "decimal.js": "10.6.0",
+    "dotenv": "17.2.3",
+    "exceljs": "4.4.0",
+    "express": "5.1.0",
+    "express-rate-limit": "8.2.1",
+    "helmet": "8.1.0",
+    "jsonwebtoken": "9.0.2",
+    "multer": "2.0.2",
+    "node-cron": "4.2.1",
+    "pino": "10.1.0",
+    "pino-http": "11.0.0",
+    "pino-roll": "4.0.0",
+    "sharp": "0.34.5",
+    "swagger-ui-express": "5.0.1",
+    "uuid": "13.0.0",
+    "zod": "3.25.76"
+  },
+  "optionalDependencies": {
+    "node-windows": "1.0.0-beta.8"
+  },
+  "devDependencies": {
+    "@eslint/js": "9.39.1",
+    "@types/cors": "2.8.19",
+    "@types/express": "5.0.5",
+    "@types/jsonwebtoken": "9.0.10",
+    "@types/multer": "2.0.0",
+    "@types/node": "22.19.1",
+    "@types/supertest": "6.0.3",
+    "@types/swagger-ui-express": "4.1.8",
+    "@vitest/coverage-v8": "3.2.4",
+    "eslint": "9.39.1",
+    "prettier": "3.6.2",
+    "prisma": "6.19.0",
+    "supertest": "7.1.4",
+    "tsx": "4.20.6",
+    "typescript": "5.9.3",
+    "typescript-eslint": "8.46.4",
+    "vitest": "3.2.4"
+  }
+}

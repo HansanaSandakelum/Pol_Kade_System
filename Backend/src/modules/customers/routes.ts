@@ -1,0 +1,243 @@
+import { Router } from 'express';
+import { Prisma } from '@prisma/client';
+import { prisma } from '../../db/prisma';
+import { audit } from '../../lib/audit';
+import { conflict, notFound, validation } from '../../lib/errors';
+import { route, SENT } from '../../lib/http';
+import { ListResult, listResult, pageArgs, sortArgs } from '../../lib/pagination';
+import { parseUpload, sendTable } from '../../lib/tabular';
+import { uploadSingle } from '../../lib/upload';
+import { PaginationQuery, z, zBoolQ, zCentsNonNeg, zId, zYmd } from '../../lib/zod';
+import { creditSnapshot, quickCredit } from '../credit/service';
+
+export const customersRouter = Router();
+const base = '/customers';
+const tags = ['Customers'];
+const Id = z.object({ id: zId });
+
+const CustomerBody = z.object({
+  name: z.string().min(1).max(150),
+  phone: z.string().regex(/^[0-9+ -]{7,20}$/).nullable().optional(),
+  email: z.string().email().nullable().optional(),
+  nic: z.string().max(20).nullable().optional(),
+  address: z.string().max(300).nullable().optional(),
+  groupId: zId.nullable().optional(),
+  notes: z.string().max(1000).nullable().optional(),
+  birthday: zYmd.nullable().optional(),
+});
+
+const mapIn = (b: any) => ({ ...b, birthday: b.birthday === undefined ? undefined : b.birthday ? new Date(`${b.birthday}T00:00:00Z`) : null });
+
+async function withCredit<T extends { id: string }>(c: T) {
+  return { ...c, credit: await creditSnapshot(prisma, c.id) };
+}
+
+route(customersRouter, base, {
+  method: 'post',
+  path: '/quick-credit',
+  summary: 'Register a walk-in for credit (creates or reuses by phone)',
+  tags,
+  permission: 'credit.give',
+  overridable: true,
+  status: 201,
+  body: z.object({
+    name: z.string().min(1).max(150),
+    phone: z.string().regex(/^[0-9+ -]{7,20}$/),
+    nic: z.string().max(20).optional(),
+    address: z.string().max(300).optional(),
+    limit: zCentsNonNeg.optional(),
+    overrideToken: z.string().optional(),
+  }),
+  handler: ({ body, actor }) => quickCredit(actor, body),
+});
+
+route(customersRouter, base, {
+  method: 'get',
+  path: '/export',
+  summary: 'Export customers',
+  tags,
+  permission: 'customers.manage',
+  query: z.object({ format: z.enum(['csv', 'xlsx']).default('csv') }),
+  handler: async ({ query, res }) => {
+    const rows = await prisma.customer.findMany({ where: { deletedAt: null, isWalkInDefault: false }, include: { creditAccount: true, group: true }, orderBy: { name: 'asc' } });
+    await sendTable(
+      res,
+      query.format,
+      'customers',
+      [
+        { key: 'name', header: 'name' },
+        { key: 'phone', header: 'phone' },
+        { key: 'email', header: 'email' },
+        { key: 'nic', header: 'nic' },
+        { key: 'address', header: 'address' },
+        { key: 'group', header: 'group' },
+        { key: 'loyaltyPoints', header: 'loyalty_points' },
+        { key: 'creditLimit', header: 'credit_limit', type: 'money' },
+        { key: 'balance', header: 'credit_balance', type: 'money' },
+        { key: 'notes', header: 'notes' },
+      ],
+      rows.map((r) => ({ ...r, group: r.group?.name ?? '', creditLimit: r.creditAccount?.creditLimit ?? null, balance: r.creditAccount?.balance ?? null })),
+    );
+    return SENT;
+  },
+});
+
+route(customersRouter, base, {
+  method: 'post',
+  path: '/import',
+  summary: 'Import customers from CSV/XLSX (upsert by phone; ?dryRun=true)',
+  tags,
+  permission: 'customers.manage',
+  upload: uploadSingle('file'),
+  query: z.object({ dryRun: zBoolQ.default('true') }),
+  handler: async ({ req, query, actor }) => {
+    const file = (req as any).file;
+    if (!file) throw validation('Upload a CSV or XLSX file in field "file"');
+    const rows = await parseUpload(file);
+    const errors: { row: number; message: string }[] = [];
+    const valid = rows
+      .map((r, i) => {
+        const parsed = CustomerBody.safeParse({ name: r.name, phone: r.phone || null, email: r.email || null, nic: r.nic || null, address: r.address || null, notes: r.notes || null });
+        if (!parsed.success) {
+          errors.push({ row: i + 2, message: parsed.error.issues.map((x) => `${x.path.join('.')}: ${x.message}`).join('; ') });
+          return null;
+        }
+        return parsed.data;
+      })
+      .filter((x): x is NonNullable<typeof x> => x !== null);
+    if (query.dryRun || errors.length) return { dryRun: true, total: rows.length, valid: valid.length, errors, applied: false };
+    await prisma.$transaction(async (tx) => {
+      for (const c of valid) {
+        if (c.phone) await tx.customer.upsert({ where: { phone: c.phone }, create: c as any, update: c as any });
+        else await tx.customer.create({ data: c as any });
+      }
+      await audit(tx, actor, { action: 'customer.import', entity: 'customer', after: { count: valid.length } });
+    });
+    return { dryRun: false, total: rows.length, valid: valid.length, errors, applied: true };
+  },
+});
+
+route(customersRouter, base, {
+  method: 'get',
+  path: '/',
+  summary: 'List customers',
+  tags,
+  query: PaginationQuery.extend({ hasCredit: zBoolQ.optional(), groupId: zId.optional(), includeWalkIn: zBoolQ.optional() }),
+  handler: async ({ query }) => {
+    const where: Prisma.CustomerWhereInput = { deletedAt: null };
+    if (!query.includeWalkIn) where.isWalkInDefault = false;
+    if (query.search) {
+      where.OR = [{ name: { contains: query.search, mode: 'insensitive' } }, { phone: { contains: query.search } }, { nic: { contains: query.search, mode: 'insensitive' } }];
+    }
+    if (query.hasCredit !== undefined) where.creditAccount = query.hasCredit ? { isNot: null } : { is: null };
+    if (query.groupId) where.groupId = query.groupId;
+    const [items, total] = await Promise.all([
+      prisma.customer.findMany({
+        where,
+        include: { creditAccount: true, group: { select: { id: true, name: true, priceType: true } } },
+        orderBy: sortArgs(query.sort, ['name', 'createdAt', 'loyaltyPoints'], { name: 'asc' }),
+        ...pageArgs(query),
+      }),
+      prisma.customer.count({ where }),
+    ]);
+    return listResult(items, query, total);
+  },
+});
+
+route(customersRouter, base, {
+  method: 'get',
+  path: '/:id',
+  summary: 'Customer with credit summary',
+  tags,
+  params: Id,
+  handler: async ({ params }) => {
+    const c = await prisma.customer.findFirst({ where: { id: params.id, deletedAt: null }, include: { group: true } });
+    if (!c) throw notFound('Customer');
+    return withCredit(c);
+  },
+});
+
+route(customersRouter, base, {
+  method: 'post',
+  path: '/',
+  summary: 'Create customer',
+  tags,
+  permission: 'customers.manage',
+  status: 201,
+  body: CustomerBody,
+  handler: ({ body, actor }) =>
+    prisma.$transaction(async (tx) => {
+      const c = await tx.customer.create({ data: mapIn(body) });
+      await audit(tx, actor, { action: 'customer.create', entity: 'customer', entityId: c.id, after: c });
+      return { ...c, credit: null };
+    }),
+});
+
+route(customersRouter, base, {
+  method: 'patch',
+  path: '/:id',
+  summary: 'Update customer',
+  tags,
+  permission: 'customers.manage',
+  params: Id,
+  body: CustomerBody.partial(),
+  handler: ({ params, body, actor }) =>
+    prisma.$transaction(async (tx) => {
+      const before = await tx.customer.findFirst({ where: { id: params.id, deletedAt: null } });
+      if (!before) throw notFound('Customer');
+      if (before.isWalkInDefault && body.phone) throw conflict('The walk-in record cannot have a phone number');
+      const c = await tx.customer.update({ where: { id: params.id }, data: mapIn(body) });
+      await audit(tx, actor, { action: 'customer.update', entity: 'customer', entityId: c.id, before, after: c });
+      return withCredit(c);
+    }),
+});
+
+route(customersRouter, base, {
+  method: 'delete',
+  path: '/:id',
+  summary: 'Soft-delete customer (not when a credit balance is outstanding)',
+  tags,
+  permission: 'customers.manage',
+  params: Id,
+  handler: ({ params, actor }) =>
+    prisma.$transaction(async (tx) => {
+      const before = await tx.customer.findFirst({ where: { id: params.id, deletedAt: null }, include: { creditAccount: true } });
+      if (!before) throw notFound('Customer');
+      if (before.isWalkInDefault) throw conflict('The walk-in customer cannot be deleted');
+      if (before.creditAccount && before.creditAccount.balance !== 0n) throw conflict('Customer has a credit balance');
+      await tx.customer.update({ where: { id: params.id }, data: { deletedAt: new Date(), phone: null } });
+      await audit(tx, actor, { action: 'customer.delete', entity: 'customer', entityId: params.id, before });
+      return { id: params.id, deleted: true };
+    }),
+});
+
+route(customersRouter, base, {
+  method: 'get',
+  path: '/:id/sales',
+  summary: 'Sales of a customer',
+  tags,
+  params: Id,
+  query: PaginationQuery,
+  handler: async ({ params, query }) => {
+    const where = { customerId: params.id };
+    const [items, total] = await Promise.all([
+      prisma.sale.findMany({ where, orderBy: { createdAt: 'desc' }, ...pageArgs(query), include: { payments: { select: { method: true, amount: true, change: true } }, creditBill: true } }),
+      prisma.sale.count({ where }),
+    ]);
+    return new ListResult(items, { page: query.page, pageSize: query.pageSize, total });
+  },
+});
+
+route(customersRouter, base, {
+  method: 'get',
+  path: '/:id/loyalty',
+  summary: 'Loyalty balance and history',
+  tags,
+  params: Id,
+  handler: async ({ params }) => {
+    const c = await prisma.customer.findUnique({ where: { id: params.id }, select: { id: true, name: true, loyaltyPoints: true } });
+    if (!c) throw notFound('Customer');
+    const history = await prisma.loyaltyTransaction.findMany({ where: { customerId: params.id }, orderBy: { at: 'desc' }, take: 200 });
+    return { ...c, history };
+  },
+});
