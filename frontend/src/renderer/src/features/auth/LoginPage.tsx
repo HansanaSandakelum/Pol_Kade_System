@@ -43,6 +43,10 @@ export function LoginPage() {
               <p className="mt-1 text-sm text-muted">Tap your name, then enter your PIN.</p>
               {tiles.isLoading ? (
                 <Spinner />
+              ) : tiles.isError ? (
+                <p className="mt-6 rounded-xl bg-danger-tint px-4 py-3 text-sm text-danger">Could not load the users: {errorMessage(tiles.error)}</p>
+              ) : (tiles.data ?? []).length === 0 ? (
+                <p className="mt-6 rounded-xl bg-raised px-4 py-3 text-sm text-muted">No user has a PIN yet. Log in with your username and password below, then add PINs in Setup → Users.</p>
               ) : (
                 <div className="mt-6 grid grid-cols-3 gap-3">
                   {(tiles.data ?? []).map((u) => (
@@ -71,7 +75,20 @@ export function LoginPage() {
   );
 }
 
-export function PinForm({ tile, registerCode, onBack, onSuccess }: { tile: { id: string; name: string }; registerCode: string; onBack?: () => void; onSuccess?: () => void }) {
+export function PinForm({
+  tile,
+  registerCode,
+  onBack,
+  onSuccess,
+  escapeToBack = true,
+}: {
+  tile: { id: string; name: string };
+  registerCode: string;
+  onBack?: () => void;
+  onSuccess?: () => void;
+  /** Escape goes back (login screen); off on the lock screen so a stray Escape doesn't log out */
+  escapeToBack?: boolean;
+}) {
   const { t } = useTranslation();
   const login = useAuthStore((s) => s.login);
   const [pin, setPin] = useState('');
@@ -97,8 +114,12 @@ export function PinForm({ tile, registerCode, onBack, onSuccess }: { tile: { id:
     const onKey = (e: KeyboardEvent) => {
       if (/^\d$/.test(e.key)) setPin((p) => (p + e.key).slice(0, 8));
       else if (e.key === 'Backspace') setPin((p) => p.slice(0, -1));
-      else if (e.key === 'Enter') void submit();
-      else if (e.key === 'Escape') onBack?.();
+      else if (e.key === 'Enter') {
+        // stops Enter from also "clicking" the numpad key that has focus
+        e.preventDefault();
+        void submit();
+      }
+      else if (e.key === 'Escape' && escapeToBack) onBack?.();
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
@@ -130,10 +151,10 @@ export function PinForm({ tile, registerCode, onBack, onSuccess }: { tile: { id:
   );
 }
 
-function PasswordForm({ registerCode, onBack }: { registerCode: string; onBack: () => void }) {
+export function PasswordForm({ registerCode, onBack, defaultUsername = '' }: { registerCode: string; onBack: () => void; defaultUsername?: string }) {
   const { t } = useTranslation();
   const login = useAuthStore((s) => s.login);
-  const [username, setUsername] = useState('');
+  const [username, setUsername] = useState(defaultUsername);
   const [password, setPassword] = useState('');
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -158,11 +179,11 @@ function PasswordForm({ registerCode, onBack }: { registerCode: string; onBack: 
       </button>
       <h2 className="mb-6 text-[28px] font-normal tracking-tight text-ink">{t('auth.login')}</h2>
       <Label htmlFor="u">{t('auth.username')}</Label>
-      <Input id="u" autoFocus value={username} onChange={(e) => setUsername(e.target.value)} autoComplete="username" />
+      <Input id="u" autoFocus={!defaultUsername} value={username} onChange={(e) => setUsername(e.target.value)} autoComplete="username" />
       <Label htmlFor="p" className="mt-4">
         {t('auth.password')}
       </Label>
-      <Input id="p" type="password" value={password} onChange={(e) => setPassword(e.target.value)} autoComplete="current-password" />
+      <Input id="p" type="password" autoFocus={!!defaultUsername} value={password} onChange={(e) => setPassword(e.target.value)} autoComplete="current-password" />
       {error && <p className="mt-3 text-sm text-danger">{error}</p>}
       <Button type="submit" size="lg" className="mt-6 w-full" loading={busy} disabled={!username || !password}>
         {t('auth.login')}

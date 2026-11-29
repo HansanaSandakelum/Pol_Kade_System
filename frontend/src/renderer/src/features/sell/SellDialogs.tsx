@@ -6,7 +6,7 @@ import { formatMoney, lineAmount, parseMoney, toRupees } from '@renderer/lib/mon
 import { fmtQty, fmtTime } from '@renderer/lib/format';
 import { cn } from '@renderer/lib/cn';
 import { round3, useCartStore, type CartLine } from '@renderer/stores/cartStore';
-import { useAuthStore } from '@renderer/stores/authStore';
+import { isLocked, useAuthStore } from '@renderer/stores/authStore';
 import { requestOverride } from '@renderer/stores/overrideStore';
 import { toast } from '@renderer/stores/toastStore';
 import { useProductIndex } from '@renderer/api/productIndex';
@@ -400,7 +400,7 @@ export function RecallDialog() {
   useEffect(() => {
     if (dialog !== 'recall' || confirmReplace) return;
     const onKey = (e: KeyboardEvent) => {
-      if (!bills.length) return;
+      if (isLocked() || !bills.length) return;
       if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
         e.preventDefault();
         setHi((h) => Math.max(0, Math.min(bills.length - 1, h + (e.key === 'ArrowDown' ? 1 : -1))));

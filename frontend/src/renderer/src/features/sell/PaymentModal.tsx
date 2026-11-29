@@ -13,6 +13,7 @@ import { toSaleLines, useCartStore } from '@renderer/stores/cartStore';
 import { useConfigStore } from '@renderer/stores/configStore';
 import { toast } from '@renderer/stores/toastStore';
 import { useSettingsData } from '@renderer/hooks/useAppData';
+import { isLocked } from '@renderer/stores/authStore';
 import { LIVE_METHODS, SOON_METHODS } from '@renderer/lib/payments';
 import type { PaymentInput, PaymentMethod, Sale } from '@renderer/types/api';
 import { creditSlipHtml, saleReceiptHtml } from '../receipts/templates';
@@ -179,6 +180,7 @@ export function PaymentModal({ sessionId }: { sessionId: string }) {
   useEffect(() => {
     if (!isOpen || needsCreditReg) return;
     const onKey = (e: KeyboardEvent) => {
+      if (isLocked()) return;
       const tag = (e.target as HTMLElement)?.tagName;
       const typing = tag === 'INPUT' && (e.target as HTMLInputElement).dataset.hotkeys !== 'allow';
       if (e.key === 'Enter' && !e.defaultPrevented) {

@@ -7,15 +7,19 @@ import { env } from '../../config/env';
 
 export const authRouter = Router();
 
-const loginLimiter = rateLimit({
-  windowMs: 60_000,
-  limit: env.NODE_ENV === 'test' ? 1000 : 10,
-  standardHeaders: 'draft-7',
-  legacyHeaders: false,
-  handler: (_req, res) => res.status(429).json({ error: { code: 'UNAUTHORIZED', message: 'Too many login attempts, wait a minute' } }),
-});
-authRouter.use('/login', loginLimiter);
-authRouter.use('/verify-pin', loginLimiter);
+// Every till talks to this API from localhost, so a per-IP limit is effectively shop-wide:
+// keep it generous (brute force is stopped per user by the 5-wrong-PIN lock) and give logins and
+// manager-PIN checks separate budgets. Its own error code, so the till doesn't show "Wrong PIN".
+const limiter = (what: string) =>
+  rateLimit({
+    windowMs: 60_000,
+    limit: env.NODE_ENV === 'test' ? 1000 : 30,
+    standardHeaders: 'draft-7',
+    legacyHeaders: false,
+    handler: (_req, res) => res.status(429).json({ error: { code: 'RATE_LIMITED', message: `Too many ${what} attempts — wait a minute and try again` } }),
+  });
+authRouter.use('/login', limiter('login'));
+authRouter.use('/verify-pin', limiter('PIN'));
 
 const LoginBody = z
   .union([

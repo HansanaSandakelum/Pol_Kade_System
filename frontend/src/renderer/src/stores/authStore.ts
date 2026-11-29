@@ -73,5 +73,11 @@ export const useAuthStore = create<AuthState>((set, get) => ({
   can: (p) => get().permissions.has(p),
 }));
 
+/**
+ * True while the lock screen is up. Every page-wide keyboard handler must ignore keys then,
+ * or the PIN typed on the lock screen leaks into the page (scan box, F10 complete, recall 1–9 …).
+ */
+export const isLocked = () => useAuthStore.getState().locked;
+
 /** Hook: does the current user hold a permission? */
 export const useCan = (p: Permission | string) => useAuthStore((s) => s.permissions.has(p));

@@ -1,7 +1,7 @@
 import { useEffect, useRef } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { Ban, ClipboardList, History, Keyboard, Lock, Maximize2, Minimize2, PauseCircle, PlayCircle, Printer, ScanSearch, Undo2, User, UserRoundSearch, WifiOff } from 'lucide-react';
-import { useAuthStore } from '@renderer/stores/authStore';
+import { isLocked, useAuthStore } from '@renderer/stores/authStore';
 import { Spinner } from '@renderer/components/ui';
 import { cn } from '@renderer/lib/cn';
 import { formatMoney } from '@renderer/lib/money';
@@ -71,7 +71,7 @@ function SellScreen({ session }: { session: RegisterSession }) {
   useEffect(() => {
     const detector = new ScannerDetector();
     const onKey = (e: KeyboardEvent) => {
-      if (useSellUi.getState().dialog || useUiStore.getState().shortcutsOpen) return detector.reset();
+      if (isLocked() || useSellUi.getState().dialog || useUiStore.getState().shortcutsOpen) return detector.reset();
       const target = e.target as HTMLElement;
       if (target.id === 'quick-search') return detector.reset(); // the scan box handles its own Enter
       const inInput = target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.tagName === 'SELECT';
@@ -95,7 +95,7 @@ function SellScreen({ session }: { session: RegisterSession }) {
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       const st = useSellUi.getState();
-      if (st.dialog || useUiStore.getState().shortcutsOpen) return;
+      if (isLocked() || st.dialog || useUiStore.getState().shortcutsOpen) return;
       const target = e.target as HTMLElement;
       const inInput = target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.tagName === 'SELECT';
       const inSearch = target.id === 'quick-search';

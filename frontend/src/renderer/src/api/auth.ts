@@ -10,5 +10,6 @@ export const authApi = {
     post<LoginResult>('/auth/login', { username, password, registerId }, { skipOverride: true, skipAuthRedirect: true }),
   me: () => get<{ user: LoginResult['user']; role: LoginResult['role']; permissions: string[]; register: LoginResult['register'] }>('/auth/me'),
   verifyPin: (pin: string, permission: string) => post<OverrideGrant>('/auth/verify-pin', { pin, permission }, { skipOverride: true, skipAuthRedirect: true }),
-  changePassword: (currentPassword: string, newPassword: string) => post<{ ok: true }>('/auth/change-password', { currentPassword, newPassword }),
+  // A wrong current password answers 401 — that must show an error, not log the user out.
+  changePassword: (currentPassword: string, newPassword: string) => post<{ ok: true }>('/auth/change-password', { currentPassword, newPassword }, { skipAuthRedirect: true }),
 };

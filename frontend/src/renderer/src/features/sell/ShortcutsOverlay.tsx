@@ -1,6 +1,7 @@
 import { useEffect } from 'react';
 import { Modal } from '@renderer/components/ui';
 import { useUiStore } from '@renderer/stores/uiStore';
+import { isLocked } from '@renderer/stores/authStore';
 import { SELL_SHORTCUTS } from './quickShortcuts';
 
 const GROUPS = ['Bill', 'Payment', 'Other'] as const;
@@ -10,6 +11,7 @@ export function ShortcutsOverlay() {
   const { shortcutsOpen, setShortcutsOpen } = useUiStore();
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
+      if (isLocked()) return;
       const tag = (e.target as HTMLElement).tagName;
       if (e.key === '?' && tag !== 'INPUT' && tag !== 'TEXTAREA') {
         e.preventDefault();
