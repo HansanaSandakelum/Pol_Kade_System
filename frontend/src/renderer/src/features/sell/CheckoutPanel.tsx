@@ -279,7 +279,7 @@ export const CheckoutPanel = forwardRef<CheckoutPanelHandle, Props>(function Che
                 <Row l="Limit" r={formatMoney(credit.creditLimit)} />
               </div>
             )}
-            {customerId && !credit && <p className="text-warning">This customer has no credit account. Open one with Quick credit (F3) using their phone number.</p>}
+            {customerId && !credit && <p className="text-muted">A credit account with the default limit opens with this sale.</p>}
             {customerId && credit && credit.balance + due > credit.creditLimit && <p className="font-medium text-warning">Over the credit limit — a manager PIN will be asked.</p>}
             {customerId && credit && credit.status !== 'ok' && credit.balance + due <= credit.creditLimit && (
               <p className="font-medium text-warning">Account is {credit.status.replace('_', ' ')} — a manager PIN may be asked.</p>

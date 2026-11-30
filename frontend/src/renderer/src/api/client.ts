@@ -54,7 +54,10 @@ http.interceptors.response.use(
     if (code === 'UNAUTHORIZED' && !cfg.skipAuthRedirect && useAuthStore.getState().token) useAuthStore.getState().logout('expired');
     if (code === 'PASSWORD_CHANGE_REQUIRED') useAuthStore.getState().setMustChangePassword(true);
 
-    if (OVERRIDABLE.has(code) && !cfg._overrideTried && !cfg.skipOverride) {
+    // CREDIT_BLOCKED is only PIN-overridable when the server names a permission
+    // (a blocked account). "Credit disabled" or "walk-in" can't be fixed with a PIN.
+    const pinCanFix = OVERRIDABLE.has(code) && (code !== 'CREDIT_BLOCKED' || !!body?.details?.permission);
+    if (pinCanFix && !cfg._overrideTried && !cfg.skipOverride) {
       const permission = (body?.details?.permission as string | undefined) ?? 'credit.override';
       const token = await requestOverride({ permission, reason: apiErr.message, code });
       if (token) {

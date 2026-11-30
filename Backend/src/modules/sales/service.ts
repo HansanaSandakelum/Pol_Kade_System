@@ -14,7 +14,7 @@ import { activePromotions } from '../promotions/routes';
 import { getSettings } from '../settings/service';
 import type { Settings } from '../settings/schemas';
 import type { CreateSaleInput, PaymentIn, QuoteInput, SaleLineIn } from './schemas';
-import { creditSnapshot } from '../credit/service';
+import { creditSnapshot, ensureCreditAccount } from '../credit/service';
 
 const NON_CASH_METHODS = new Set(['card', 'credit', 'qr', 'bank', 'gift_card', 'store_credit', 'loyalty']);
 
@@ -266,9 +266,11 @@ export async function createSale(actor: Actor, input: CreateSaleInput): Promise<
         if (customer.isWalkInDefault) {
           throw new AppError('CREDIT_BLOCKED', 'Register the customer (quick credit) before selling on credit', { reason: 'walk_in' });
         }
+        // Every registered customer is a credit customer: open a default account if one is missing.
+        await ensureCreditAccount(tx, customer.id, settings);
         creditAccount = await lockCreditAccount(tx, customer.id);
         if (!creditAccount || !creditAccount.enabled) {
-          throw new AppError('CREDIT_BLOCKED', 'This customer has no active credit account', { reason: 'no_account', customerId: customer.id });
+          throw new AppError('CREDIT_BLOCKED', 'Credit is turned off for this customer — enable it in their credit book', { reason: 'disabled_account', customerId: customer.id });
         }
         const allCreditAllowed = pricing.lines.every((l) => l.creditAllowed);
         const creditCap = allCreditAllowed ? pricing.total : pricing.creditAllowedTotal;

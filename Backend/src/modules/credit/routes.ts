@@ -9,6 +9,42 @@ const base = '/credit';
 const tags = ['Credit'];
 const Cust = z.object({ customerId: zId });
 
+const text = (max: number) => z.string().trim().min(1).max(max);
+/** One part of a credit payment, with the details each method needs. */
+const Tender = z.discriminatedUnion('method', [
+  z.object({ method: z.literal('cash'), amount: zCentsPos }),
+  z.object({
+    method: z.literal('cheque'),
+    amount: zCentsPos,
+    cheque: z.object({
+      number: z.string().trim().regex(/^\d{4,12}$/, 'Cheque number: 4–12 digits'),
+      bank: text(100),
+      branch: z.string().trim().max(100).optional(),
+      chequeDate: zYmd,
+      drawer: z.string().trim().max(150).optional(),
+    }),
+  }),
+  z.object({
+    method: z.literal('card'),
+    amount: zCentsPos,
+    card: z.object({
+      cardType: z.enum(['visa', 'mastercard', 'amex', 'other']),
+      last4: z.string().regex(/^\d{4}$/, 'Last 4 digits of the card'),
+      holderName: text(150),
+    }),
+  }),
+  z.object({
+    method: z.literal('bank'),
+    amount: zCentsPos,
+    bankTransfer: z.object({
+      bank: text(100),
+      reference: text(100),
+      transferDate: zYmd,
+      fromAccount: z.string().trim().max(50).optional(),
+    }),
+  }),
+]);
+
 route(creditRouter, base, {
   method: 'get',
   path: '/summary',
@@ -68,16 +104,14 @@ route(creditRouter, base, {
 route(creditRouter, base, {
   method: 'post',
   path: '/accounts/:customerId/payments',
-  summary: 'Receive a credit payment (FIFO or manual allocation)',
+  summary: 'Receive a credit payment — one or more tenders (cash / cheque / card / bank transfer); FIFO or manual allocation',
   tags,
   permission: 'credit.receive_payment',
   idempotent: true,
   status: 201,
   params: Cust,
   body: z.object({
-    amount: zCentsPos,
-    method: z.enum(['cash', 'card', 'qr', 'bank']),
-    reference: z.string().max(100).optional(),
+    tenders: z.array(Tender).min(1).max(10),
     sessionId: zId.optional(),
     note: z.string().max(500).optional(),
     allocations: z.array(z.object({ billId: zId, amount: zCentsPos })).optional(),

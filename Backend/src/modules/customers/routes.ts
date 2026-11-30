@@ -8,7 +8,9 @@ import { ListResult, listResult, pageArgs, sortArgs } from '../../lib/pagination
 import { parseUpload, sendTable } from '../../lib/tabular';
 import { uploadSingle } from '../../lib/upload';
 import { PaginationQuery, z, zBoolQ, zCentsNonNeg, zId, zYmd } from '../../lib/zod';
-import { creditSnapshot, quickCredit } from '../credit/service';
+import { Approvals } from '../../lib/override';
+import { creditSnapshot, ensureCreditAccount, quickCredit } from '../credit/service';
+import { getSettings } from '../settings/service';
 
 export const customersRouter = Router();
 const base = '/customers';
@@ -17,7 +19,8 @@ const Id = z.object({ id: zId });
 
 const CustomerBody = z.object({
   name: z.string().min(1).max(150),
-  phone: z.string().regex(/^[0-9+ -]{7,20}$/).nullable().optional(),
+  /** Required: every customer is a credit customer and is found by mobile number. */
+  phone: z.string().trim().regex(/^[0-9+ -]{7,20}$/, 'Mobile number is required (7–20 digits)'),
   email: z.string().email().nullable().optional(),
   nic: z.string().max(20).nullable().optional(),
   address: z.string().max(300).nullable().optional(),
@@ -94,12 +97,17 @@ route(customersRouter, base, {
     const file = (req as any).file;
     if (!file) throw validation('Upload a CSV or XLSX file in field "file"');
     const rows = await parseUpload(file);
+    const settings = await getSettings();
     const errors: { row: number; message: string }[] = [];
     const valid = rows
       .map((r, i) => {
-        const parsed = CustomerBody.safeParse({ name: r.name, phone: r.phone || null, email: r.email || null, nic: r.nic || null, address: r.address || null, notes: r.notes || null });
+        const parsed = CustomerBody.safeParse({ name: r.name, phone: r.phone ? String(r.phone) : undefined, email: r.email || null, nic: r.nic || null, address: r.address || null, notes: r.notes || null });
         if (!parsed.success) {
           errors.push({ row: i + 2, message: parsed.error.issues.map((x) => `${x.path.join('.')}: ${x.message}`).join('; ') });
+          return null;
+        }
+        if (settings.credit.requireNic && !parsed.data.nic) {
+          errors.push({ row: i + 2, message: 'nic: required for credit customers' });
           return null;
         }
         return parsed.data;
@@ -107,11 +115,13 @@ route(customersRouter, base, {
       .filter((x): x is NonNullable<typeof x> => x !== null);
     if (query.dryRun || errors.length) return { dryRun: true, total: rows.length, valid: valid.length, errors, applied: false };
     await prisma.$transaction(async (tx) => {
+      let accountsCreated = 0;
       for (const c of valid) {
-        if (c.phone) await tx.customer.upsert({ where: { phone: c.phone }, create: c as any, update: c as any });
-        else await tx.customer.create({ data: c as any });
+        const saved = await tx.customer.upsert({ where: { phone: c.phone }, create: c as any, update: c as any });
+        if (saved.isWalkInDefault) continue;
+        if ((await ensureCreditAccount(tx, saved.id, settings)).created) accountsCreated++;
       }
-      await audit(tx, actor, { action: 'customer.import', entity: 'customer', after: { count: valid.length } });
+      await audit(tx, actor, { action: 'customer.import', entity: 'customer', after: { count: valid.length, creditAccountsCreated: accountsCreated } });
     });
     return { dryRun: false, total: rows.length, valid: valid.length, errors, applied: true };
   },
@@ -164,13 +174,31 @@ route(customersRouter, base, {
   tags,
   permission: 'customers.manage',
   status: 201,
-  body: CustomerBody,
-  handler: ({ body, actor }) =>
-    prisma.$transaction(async (tx) => {
+  body: CustomerBody.extend({ creditLimit: zCentsNonNeg.optional(), overrideToken: z.string().optional() }),
+  handler: async ({ body: { creditLimit, overrideToken: _o, ...body }, actor }) => {
+    const settings = await getSettings();
+    if (settings.credit.requireNic && !body.nic) throw validation('NIC is required for credit customers', [{ path: 'nic', message: 'required' }]);
+    // A limit above the shop default needs credit.limit_change (Managers and Admins have it).
+    const approvals = new Approvals(actor);
+    if (creditLimit !== undefined && creditLimit > settings.credit.defaultLimit) await approvals.require('credit.limit_change');
+    return prisma.$transaction(async (tx) => {
+      const taken = await tx.customer.findUnique({ where: { phone: body.phone }, select: { name: true, deletedAt: true } });
+      if (taken) throw conflict(`Mobile ${body.phone} already belongs to ${taken.name}${taken.deletedAt ? ' (deleted)' : ''}`, { path: 'phone' });
       const c = await tx.customer.create({ data: mapIn(body) });
+      // Every registered customer is a credit customer (given limit, or the default from Settings).
+      const { account } = await ensureCreditAccount(tx, c.id, settings, creditLimit !== undefined ? BigInt(creditLimit) : undefined);
+      await approvals.consume(tx, `customer_create:${c.id}`);
       await audit(tx, actor, { action: 'customer.create', entity: 'customer', entityId: c.id, after: c });
-      return { ...c, credit: null };
-    }),
+      await audit(tx, actor, {
+        action: 'credit.account_create',
+        entity: 'customer',
+        entityId: c.id,
+        after: { limit: account.creditLimit, termDays: account.termDays },
+        overrideByUserId: approvals.overrideBy,
+      });
+      return { ...c, credit: await creditSnapshot(tx, c.id) };
+    });
+  },
 });
 
 route(customersRouter, base, {
@@ -186,6 +214,10 @@ route(customersRouter, base, {
       const before = await tx.customer.findFirst({ where: { id: params.id, deletedAt: null } });
       if (!before) throw notFound('Customer');
       if (before.isWalkInDefault && body.phone) throw conflict('The walk-in record cannot have a phone number');
+      if (body.phone && body.phone !== before.phone) {
+        const taken = await tx.customer.findUnique({ where: { phone: body.phone }, select: { name: true } });
+        if (taken) throw conflict(`Mobile ${body.phone} already belongs to ${taken.name}`, { path: 'phone' });
+      }
       const c = await tx.customer.update({ where: { id: params.id }, data: mapIn(body) });
       await audit(tx, actor, { action: 'customer.update', entity: 'customer', entityId: c.id, before, after: c });
       return withCredit(c);

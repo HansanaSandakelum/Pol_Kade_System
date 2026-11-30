@@ -40,6 +40,17 @@ export async function creditSnapshot(db: Db, customerId: string) {
   };
 }
 
+/**
+ * Every registered customer is a credit customer: open their account with the shop's
+ * default limit and term if they don't have one yet. Never for the walk-in record.
+ */
+export async function ensureCreditAccount(db: Db, customerId: string, settings: Awaited<ReturnType<typeof getSettings>>, limit?: bigint) {
+  const existing = await db.creditAccount.findUnique({ where: { customerId } });
+  if (existing) return { account: existing, created: false };
+  const account = await db.creditAccount.create({ data: { customerId, creditLimit: limit ?? BigInt(settings.credit.defaultLimit), termDays: settings.credit.termDays } });
+  return { account, created: true };
+}
+
 export async function quickCredit(actor: Actor, body: { name: string; phone: string; nic?: string; address?: string; limit?: number }) {
   const settings = await getSettings();
   if (!settings.credit.enabled) throw new AppError('CREDIT_BLOCKED', 'Credit is disabled in settings', { reason: 'disabled' });
@@ -78,28 +89,80 @@ export async function quickCredit(actor: Actor, body: { name: string; phone: str
   });
 }
 
+export interface ChequeDetails {
+  number: string;
+  bank: string;
+  branch?: string;
+  chequeDate: string; // YYYY-MM-DD (may be post-dated)
+  drawer?: string;
+}
+export interface CardDetails {
+  cardType: 'visa' | 'mastercard' | 'amex' | 'other';
+  last4: string; // never the full card number
+  holderName: string;
+}
+export interface BankTransferDetails {
+  bank: string;
+  reference: string;
+  transferDate: string; // YYYY-MM-DD
+  fromAccount?: string;
+}
+export type Tender =
+  | { method: 'cash'; amount: number }
+  | { method: 'cheque'; amount: number; cheque: ChequeDetails }
+  | { method: 'card'; amount: number; card: CardDetails }
+  | { method: 'bank'; amount: number; bankTransfer: BankTransferDetails };
+
 export interface PaymentBody {
-  amount: number;
-  method: 'cash' | 'card' | 'qr' | 'bank';
-  reference?: string;
+  /** One or more parts, e.g. cash + cheque in the same receipt. */
+  tenders: Tender[];
   sessionId?: string;
   note?: string;
   allocations?: { billId: string; amount: number }[];
 }
 
+function tenderRow(t: Tender): { method: Tender['method']; amount: bigint; reference: string | null; details: Prisma.InputJsonValue | undefined; label: string } {
+  const amount = BigInt(t.amount);
+  switch (t.method) {
+    case 'cash':
+      return { method: 'cash', amount, reference: null, details: undefined, label: 'Cash' };
+    case 'cheque':
+      return { method: 'cheque', amount, reference: t.cheque.number, details: { ...t.cheque }, label: `Cheque #${t.cheque.number} ${t.cheque.bank}` };
+    case 'card':
+      return { method: 'card', amount, reference: t.card.last4, details: { ...t.card }, label: `Card ****${t.card.last4} ${t.card.holderName}` };
+    case 'bank':
+      return { method: 'bank', amount, reference: t.bankTransfer.reference, details: { ...t.bankTransfer }, label: `Bank ${t.bankTransfer.reference}` };
+  }
+}
+
 export async function receivePayment(actor: Actor, customerId: string, body: PaymentBody) {
   const settings = await getSettings();
+  if (!body.tenders.length) throw validation('Add at least one payment');
+  const tenders = body.tenders.map(tenderRow);
+  if (tenders.some((t) => t.amount <= 0n)) throw validation('Every payment amount must be positive');
   return withTx(async (tx) => {
     const acc = await lockCreditAccount(tx, customerId);
     if (!acc) throw notFound('Credit account');
-    const amount = BigInt(body.amount);
-    if (amount <= 0n) throw validation('Amount must be positive');
+    const amount = tenders.reduce((a, t) => a + t.amount, 0n);
+    const cashAmount = tenders.filter((t) => t.method === 'cash').reduce((a, t) => a + t.amount, 0n);
     if (!settings.credit.allowAdvance && amount > acc.balance) {
-      throw validation('Payment is more than the outstanding balance', [{ path: 'amount', balance: Number(acc.balance) }]);
+      throw validation('Payment is more than the outstanding balance', [{ path: 'tenders', balance: Number(acc.balance) }]);
     }
-    if (body.method === 'cash' && body.sessionId) {
+    if (body.sessionId) {
       const s = await lockSession(tx, body.sessionId);
       if (!s || s.status !== 'open') throw new AppError('SESSION_NOT_OPEN', 'Session is not open');
+    }
+    // The same cheque or bank transfer must not be recorded twice.
+    for (const [i, t] of body.tenders.entries()) {
+      if (t.method !== 'cheque' && t.method !== 'bank') continue;
+      const ref = t.method === 'cheque' ? t.cheque.number : t.bankTransfer.reference;
+      const bank = (t.method === 'cheque' ? t.cheque.bank : t.bankTransfer.bank).trim().toLowerCase();
+      const dupInBody = body.tenders.some((o, j) => j < i && o.method === t.method && (o.method === 'cheque' ? o.cheque.number : o.method === 'bank' ? o.bankTransfer.reference : null) === ref);
+      const seen = await tx.creditPaymentTender.findMany({ where: { method: t.method, reference: ref }, select: { details: true } });
+      const dupInDb = seen.some((s) => String((s.details as any)?.bank ?? '').trim().toLowerCase() === bank);
+      if (dupInBody || dupInDb) {
+        throw conflict(t.method === 'cheque' ? `Cheque #${ref} (${bank}) was already recorded` : `Bank transfer ${ref} was already recorded`, { path: `tenders.${i}` });
+      }
     }
     const bills = await tx.creditBill.findMany({ where: { customerId, status: { in: ['open', 'partial'] } } });
     let allocations: { billId: string; amount: bigint }[];
@@ -119,18 +182,21 @@ export async function receivePayment(actor: Actor, customerId: string, body: Pay
       allocations = fifoAllocate(bills.map(toBill), amount).allocations;
     }
 
+    const methods = new Set(tenders.map((t) => t.method));
+    const summary = tenders.map((t) => t.label).join(' + ').slice(0, 190);
     const payment = await tx.creditPayment.create({
       data: {
         customerId,
         amount,
-        method: body.method,
-        reference: body.reference,
+        method: methods.size === 1 ? tenders[0].method : null,
+        reference: tenders.length === 1 ? tenders[0].reference : null,
         sessionId: body.sessionId,
         receivedBy: actor.userId,
         note: body.note,
         allocations: { create: allocations.map((a) => ({ creditBillId: a.billId, amount: a.amount })) },
+        tenders: { create: tenders.map((t) => ({ method: t.method, amount: t.amount, reference: t.reference, details: t.details })) },
       },
-      include: { allocations: true },
+      include: { allocations: true, tenders: true },
     });
     for (const a of allocations) {
       const b = bills.find((x) => x.id === a.billId)!;
@@ -139,13 +205,19 @@ export async function receivePayment(actor: Actor, customerId: string, body: Pay
     }
     const balanceAfter = acc.balance - amount;
     await tx.creditLedger.create({
-      data: { customerId, type: 'payment', refType: 'credit_payment', refId: payment.id, referenceNo: body.reference, credit: amount, balanceAfter, userId: actor.userId, note: body.note },
+      data: { customerId, type: 'payment', refType: 'credit_payment', refId: payment.id, referenceNo: summary, credit: amount, balanceAfter, userId: actor.userId, note: body.note },
     });
     await tx.creditAccount.update({ where: { customerId }, data: { balance: balanceAfter } });
-    if (body.method === 'cash' && body.sessionId) {
-      await tx.cashMovement.create({ data: { sessionId: body.sessionId, type: 'credit_collection', amount, reason: 'Credit payment', refId: payment.id, userId: actor.userId } });
+    // Only the cash part goes into the till drawer.
+    if (cashAmount > 0n && body.sessionId) {
+      await tx.cashMovement.create({ data: { sessionId: body.sessionId, type: 'credit_collection', amount: cashAmount, reason: 'Credit payment', refId: payment.id, userId: actor.userId } });
     }
-    await audit(tx, actor, { action: 'credit.payment', entity: 'credit_payment', entityId: payment.id, after: { customerId, amount, method: body.method, allocations } });
+    await audit(tx, actor, {
+      action: 'credit.payment',
+      entity: 'credit_payment',
+      entityId: payment.id,
+      after: { customerId, amount, tenders: tenders.map(({ label: _label, ...t }) => t), allocations },
+    });
     return { payment, balance: balanceAfter, credit: await creditSnapshot(tx, customerId) };
   });
 }

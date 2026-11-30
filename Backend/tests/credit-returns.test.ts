@@ -1,5 +1,6 @@
 import { beforeEach, describe, expect, it } from 'vitest';
 import { prisma } from '../src/db/prisma';
+import { getSettings } from '../src/modules/settings/service';
 import { api, auth, createProduct, login, openSession, quickCredit, receive, resetDb, sell, stockOf, supplier } from './helpers';
 
 describe('credit payments, returns, voids', () => {
@@ -29,7 +30,7 @@ describe('credit payments, returns, voids', () => {
     await prisma.creditBill.update({ where: { saleId: s1.id }, data: { dueDate: new Date('2026-01-01T00:00:00Z') } });
 
     const key = 'pay-abc-1';
-    const pay = () => api().post(`/api/v1/credit/accounts/${c.id}/payments`).set(auth(cashier)).set('Idempotency-Key', key).send({ amount: 35000, method: 'cash', sessionId: session });
+    const pay = () => api().post(`/api/v1/credit/accounts/${c.id}/payments`).set(auth(cashier)).set('Idempotency-Key', key).send({ tenders: [{ method: 'cash', amount: 35000 }], sessionId: session });
     const res = await pay();
     expect(res.status).toBe(201);
     const replay = await pay();
@@ -45,7 +46,7 @@ describe('credit payments, returns, voids', () => {
     const ledger = await api().get(`/api/v1/credit/accounts/${c.id}/ledger`).set(auth(admin));
     expect(ledger.body.data.entries.map((e: any) => e.balanceAfter)).toEqual([30000, 50000, 15000]);
 
-    const over = await api().post(`/api/v1/credit/accounts/${c.id}/payments`).set(auth(cashier)).send({ amount: 999999, method: 'cash' });
+    const over = await api().post(`/api/v1/credit/accounts/${c.id}/payments`).set(auth(cashier)).send({ tenders: [{ method: 'cash', amount: 999999 }] });
     expect(over.status).toBe(422);
 
     const x = await api().get(`/api/v1/register-sessions/${session}/x-report`).set(auth(cashier));
@@ -64,7 +65,7 @@ describe('credit payments, returns, voids', () => {
     const s1 = await creditSale(c.id, p.id, 1, 10000);
     const s2 = await creditSale(c.id, p.id, 1, 10000);
     const b2 = await prisma.creditBill.findUniqueOrThrow({ where: { saleId: s2.id } });
-    await api().post(`/api/v1/credit/accounts/${c.id}/payments`).set(auth(cashier)).send({ amount: 4000, method: 'card', allocations: [{ billId: b2.id, amount: 4000 }] });
+    await api().post(`/api/v1/credit/accounts/${c.id}/payments`).set(auth(cashier)).send({ tenders: [{ method: 'card', amount: 4000, card: { cardType: 'visa', last4: '4242', holderName: 'Test Customer' } }], allocations: [{ billId: b2.id, amount: 4000 }] });
     expect(Number((await prisma.creditBill.findUniqueOrThrow({ where: { id: b2.id } })).paidAmount)).toBe(4000);
 
     const denied = await api().post(`/api/v1/credit/accounts/${c.id}/adjustments`).set(auth(cashier)).send({ type: 'write_off', amount: 10000, reason: 'Bad debt' });
@@ -160,5 +161,101 @@ describe('credit payments, returns, voids', () => {
     await expect(prisma.$executeRaw`DELETE FROM sales`).rejects.toThrow(/never be deleted/);
     const walkIn = await prisma.customer.findFirstOrThrow({ where: { isWalkInDefault: true } });
     await expect(prisma.creditAccount.create({ data: { customerId: walkIn.id, creditLimit: 1n, termDays: 1 } })).rejects.toThrow(/walk-in/);
+  });
+
+  it('every registered customer is a credit customer', async () => {
+    const settings = await getSettings();
+    const p = await createProduct(admin, { sellingPrice: 1000, trackStock: false });
+
+    // New customer → default credit account, can buy on credit straight away.
+    const created = await api().post('/api/v1/customers').set(auth(admin)).send({ name: 'Ajith', phone: '0770000010' });
+    expect(created.status).toBe(201);
+    expect(created.body.data.credit).not.toBeNull();
+    const acc = await prisma.creditAccount.findUniqueOrThrow({ where: { customerId: created.body.data.id } });
+    expect(acc.creditLimit).toBe(BigInt(settings.credit.defaultLimit));
+    expect(acc.termDays).toBe(settings.credit.termDays);
+    await creditSale(created.body.data.id, p.id, 1, 1000);
+
+    // Admin/Manager can set the opening limit (also above the default).
+    const big = settings.credit.defaultLimit * 3;
+    const withLimit = await api().post('/api/v1/customers').set(auth(admin)).send({ name: 'Wholesale Kade', phone: '0770000012', creditLimit: big });
+    expect(withLimit.status).toBe(201);
+    expect(withLimit.body.data.credit.creditLimit).toBe(big);
+    const audit = await prisma.auditLog.findFirstOrThrow({ where: { action: 'credit.account_create', entityId: withLimit.body.data.id } });
+    expect(audit).toBeTruthy();
+
+    // Mobile number is required, can't be cleared and can't be reused.
+    expect((await api().post('/api/v1/customers').set(auth(admin)).send({ name: 'No Phone' })).status).toBe(422);
+    expect((await api().patch(`/api/v1/customers/${withLimit.body.data.id}`).set(auth(admin)).send({ phone: null })).status).toBe(422);
+    const dup = await api().post('/api/v1/customers').set(auth(admin)).send({ name: 'Copy', phone: '0770000012' });
+    expect(dup.status).toBe(409);
+    expect(dup.body.error.message).toContain('Wholesale Kade');
+    const noPhoneImport = await api().post('/api/v1/customers/import?dryRun=true').set(auth(admin)).attach('file', Buffer.from('name,phone\nKamal,\nNimal,0771112299'), 'c.csv');
+    expect(noPhoneImport.body.data.errors).toHaveLength(1);
+    expect(noPhoneImport.body.data.errors[0].row).toBe(2);
+
+    // Import → accounts for every imported customer.
+    const imp = await api().post('/api/v1/customers/import?dryRun=false').set(auth(admin)).attach('file', Buffer.from('name,phone\nAmal,0771112223\nBimal,0771112224'), 'c.csv');
+    expect(imp.body.data.applied).toBe(true);
+    const imported = await prisma.customer.findMany({ where: { phone: { in: ['0771112223', '0771112224'] } }, include: { creditAccount: true } });
+    expect(imported.every((c) => c.creditAccount)).toBe(true);
+
+    // A legacy customer without an account gets one opened by their first credit sale.
+    const legacy = await prisma.customer.create({ data: { name: 'Legacy', phone: '0770000011' } });
+    await creditSale(legacy.id, p.id, 2, 1000);
+    expect((await prisma.creditAccount.findUniqueOrThrow({ where: { customerId: legacy.id } })).balance).toBe(2000n);
+
+    // A switched-off account is refused without offering a manager override.
+    await prisma.creditAccount.update({ where: { customerId: legacy.id }, data: { enabled: false } });
+    const off = await sell(cashier, session, { customerId: legacy.id, lines: [{ productId: p.id, qty: 1 }], payments: [{ method: 'credit', amount: 1000 }], total: 1000 });
+    expect(off.body.error.code).toBe('CREDIT_BLOCKED');
+    expect(off.body.error.details.permission).toBeUndefined();
+
+    // Walk-in still can never take credit.
+    const walkIn = await prisma.customer.findFirstOrThrow({ where: { isWalkInDefault: true } });
+    const w = await sell(cashier, session, { customerId: walkIn.id, lines: [{ productId: p.id, qty: 1 }], payments: [{ method: 'credit', amount: 1000 }], total: 1000 });
+    expect(w.body.error.code).toBe('CREDIT_BLOCKED');
+    expect((await api().get('/api/v1/credit/verify').set(auth(admin))).body.data.ok).toBe(true);
+  });
+
+  it('one payment split across cash, cheque, card and bank transfer, each with details', async () => {
+    const p = await createProduct(admin, { sellingPrice: 10000, trackStock: false });
+    const c = await quickCredit(cashier, 'Split', '0770000020');
+    await creditSale(c.id, p.id, 10, 10000); // owes 100000
+    const url = `/api/v1/credit/accounts/${c.id}/payments`;
+    const cheque = { method: 'cheque', amount: 40000, cheque: { number: '123456', bank: 'Commercial Bank', branch: 'Kandy', chequeDate: '2026-12-15', drawer: 'Split Traders' } };
+    const tenders = [
+      { method: 'cash', amount: 20000 },
+      cheque,
+      { method: 'card', amount: 25000, card: { cardType: 'mastercard', last4: '1234', holderName: 'S. Perera' } },
+      { method: 'bank', amount: 10000, bankTransfer: { bank: 'BOC', reference: 'TRX-001', transferDate: '2026-11-30' } },
+    ];
+
+    // Details are required for each non-cash method.
+    const missing = await api().post(url).set(auth(cashier)).send({ tenders: [{ method: 'cheque', amount: 1000 }] });
+    expect(missing.status).toBe(422);
+    const badCard = await api().post(url).set(auth(cashier)).send({ tenders: [{ method: 'card', amount: 1000, card: { cardType: 'visa', last4: '12', holderName: 'X' } }] });
+    expect(badCard.status).toBe(422);
+
+    const res = await api().post(url).set(auth(cashier)).send({ tenders, sessionId: session });
+    expect(res.status).toBe(201);
+    expect(res.body.data.balance).toBe(100000 - 95000);
+    const pay = await prisma.creditPayment.findUniqueOrThrow({ where: { id: res.body.data.payment.id }, include: { tenders: true } });
+    expect(pay.amount).toBe(95000n);
+    expect(pay.method).toBeNull(); // mixed
+    expect(pay.tenders.map((t) => t.method).sort()).toEqual(['bank', 'card', 'cash', 'cheque']);
+    expect(pay.tenders.find((t) => t.method === 'cheque')!.details).toMatchObject({ number: '123456', bank: 'Commercial Bank', chequeDate: '2026-12-15' });
+    expect(pay.tenders.find((t) => t.method === 'card')!.details).toMatchObject({ last4: '1234', holderName: 'S. Perera' });
+    const led = await prisma.creditLedger.findFirstOrThrow({ where: { customerId: c.id, type: 'payment' } });
+    expect(led.referenceNo).toContain('Cheque #123456');
+
+    // Only the cash part goes into the drawer; the register report lists every tender.
+    const x = await api().get(`/api/v1/register-sessions/${session}/x-report`).set(auth(cashier));
+    expect(x.body.data.cash.expected).toBe(500000 + 20000);
+
+    // The same cheque can't be recorded twice.
+    const again = await api().post(url).set(auth(cashier)).send({ tenders: [{ ...cheque, amount: 1000 }] });
+    expect(again.status).toBe(409);
+    expect((await api().get('/api/v1/credit/verify').set(auth(admin))).body.data.ok).toBe(true);
   });
 });

@@ -13,7 +13,6 @@ import {
   Modal,
   MoneyInput,
   NumberInput,
-  SegmentedControl,
   Select,
   Spinner,
   StatusPill,
@@ -23,12 +22,12 @@ import { creditApi, customersApi } from '@renderer/api/customers';
 import { errorMessage } from '@renderer/api/client';
 import { formatMoney } from '@renderer/lib/money';
 import { fmtDateTime, fmtDay } from '@renderer/lib/format';
-import { useAuthStore, useCan } from '@renderer/stores/authStore';
-import { useConfigStore } from '@renderer/stores/configStore';
+import { useCan } from '@renderer/stores/authStore';
 import { toast } from '@renderer/stores/toastStore';
-import { useCurrentSession, useSettingsData } from '@renderer/hooks/useAppData';
-import { paymentReceiptHtml, statementHtml } from '../receipts/templates';
-import { openDrawer, printDocument, printReceiptHtml, saveAsPdf } from '../receipts/print';
+import { useSettingsData } from '@renderer/hooks/useAppData';
+import { statementHtml } from '../receipts/templates';
+import { ReceivePaymentDialog } from './ReceivePaymentDialog';
+import { printDocument, saveAsPdf } from '../receipts/print';
 
 export function CreditAccountDrawer({ customerId, onClose }: { customerId: string; onClose: () => void }) {
   const qc = useQueryClient();
@@ -205,121 +204,6 @@ export function CreditAccountDrawer({ customerId, onClose }: { customerId: strin
       {dialog === 'limits' && cr && <LimitsDialog customerId={customerId} current={cr} onClose={() => setDialog(null)} onDone={refresh} />}
       {dialog === 'reminder' && <ReminderDialog customerId={customerId} onClose={() => setDialog(null)} />}
     </Drawer>
-  );
-}
-
-function ReceivePaymentDialog({ customerId, customerName, phone, balance, onClose, onDone }: { customerId: string; customerName: string; phone: string | null; balance: number; onClose: () => void; onDone: () => void }) {
-  const session = useCurrentSession();
-  const settings = useSettingsData();
-  const width = useConfigStore((s) => s.config.receiptWidthMm);
-  const user = useAuthStore((s) => s.user);
-  const bills = useQuery({ queryKey: ['credit', 'bills', customerId], queryFn: () => creditApi.openBills(customerId) });
-  const [amount, setAmount] = useState<number | null>(balance);
-  const [method, setMethod] = useState('cash');
-  const [reference, setReference] = useState('');
-  const [manual, setManual] = useState(false);
-  const [alloc, setAlloc] = useState<Record<string, number | null>>({});
-  const [printIt, setPrintIt] = useState(true);
-  const [key] = useState(() => crypto.randomUUID());
-  const allocSum = Object.values(alloc).reduce<number>((a, v) => a + (v ?? 0), 0);
-  const m = useMutation({
-    mutationFn: () =>
-      creditApi.pay(
-        customerId,
-        {
-          amount: amount!,
-          method,
-          reference: reference || undefined,
-          sessionId: method === 'cash' ? session.data?.id : undefined,
-          allocations: manual ? Object.entries(alloc).filter(([, v]) => v && v > 0).map(([billId, v]) => ({ billId, amount: v! })) : undefined,
-        },
-        key,
-      ),
-    onSuccess: (r) => {
-      toast.success(`Payment ${formatMoney(amount)} received`, `New balance ${formatMoney(r.balance)}`);
-      if (method === 'cash') void openDrawer();
-      if (printIt && settings) {
-        const labels = new Map((bills.data ?? []).map((b) => [b.id, b.sale?.receiptNo ?? 'Adjustment']));
-        void printReceiptHtml(
-          paymentReceiptHtml(
-            { customerName, phone, amount: amount!, method, reference, newBalance: r.balance, cashier: user?.name ?? '', allocations: r.payment.allocations.map((a) => ({ label: labels.get(a.creditBillId) ?? 'Bill', amount: a.amount })) },
-            settings,
-            width,
-          ),
-        );
-      }
-      onDone();
-      onClose();
-    },
-    onError: (e) => toast.error('Payment not saved', errorMessage(e)),
-  });
-  const invalid = !amount || amount <= 0 || (manual && allocSum > (amount ?? 0));
-  return (
-    <Modal
-      open
-      onClose={onClose}
-      title={`Receive payment — ${customerName}`}
-      description={`Outstanding ${formatMoney(balance)}`}
-      size="lg"
-      footer={
-        <>
-          <Checkbox checked={printIt} onChange={setPrintIt} label="Print receipt" />
-          <div className="flex-1" />
-          <Button variant="secondary" onClick={onClose}>
-            Cancel
-          </Button>
-          <Button loading={m.isPending} disabled={invalid} onClick={() => m.mutate()}>
-            Save payment
-          </Button>
-        </>
-      }
-    >
-      <div className="grid grid-cols-3 gap-4">
-        <Field label="Amount">
-          <MoneyInput value={amount} onChange={setAmount} autoFocus />
-        </Field>
-        <Field label="Method">
-          <Select value={method} onChange={(e) => setMethod(e.target.value)}>
-            <option value="cash">Cash</option>
-            <option value="card">Card</option>
-            <option value="qr">QR</option>
-            <option value="bank">Bank transfer</option>
-          </Select>
-        </Field>
-        <Field label="Reference">
-          <Input value={reference} onChange={(e) => setReference(e.target.value)} placeholder="Optional" />
-        </Field>
-      </div>
-      {method === 'cash' && !session.data && <p className="mt-2 text-xs text-warning">No register is open — this cash will not show in a Z-report.</p>}
-      <div className="mt-5">
-        <SegmentedControl
-          value={manual ? 'manual' : 'fifo'}
-          onChange={(v) => setManual(v === 'manual')}
-          items={[
-            { value: 'fifo', label: 'Oldest bills first (FIFO)' },
-            { value: 'manual', label: 'Choose bills' },
-          ]}
-        />
-        {manual && (
-          <div className="mt-3 divide-y divide-line rounded-xl border border-line bg-card">
-            {(bills.data ?? []).map((b) => (
-              <div key={b.id} className="flex items-center gap-3 px-3 py-2 text-sm">
-                <span className="flex-1">
-                  {b.sale?.receiptNo ?? 'Adjustment'} <span className="text-muted">· due {fmtDay(b.dueDate)}</span>
-                </span>
-                <span className="w-28 text-right text-muted tabular-nums">{formatMoney(b.outstanding)}</span>
-                <div className="w-36">
-                  <MoneyInput value={alloc[b.id] ?? null} onChange={(v) => setAlloc({ ...alloc, [b.id]: v === null ? null : Math.min(v, b.outstanding) })} />
-                </div>
-              </div>
-            ))}
-            <p className={`px-3 py-2 text-right text-sm ${allocSum > (amount ?? 0) ? 'text-danger' : 'text-muted'}`}>
-              Allocated {formatMoney(allocSum)} of {formatMoney(amount)}
-            </p>
-          </div>
-        )}
-      </div>
-    </Modal>
   );
 }
 

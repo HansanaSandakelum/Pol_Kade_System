@@ -110,8 +110,9 @@ export async function sessionReport(db: Db, sessionId: string) {
     SELECT refund_method AS method, count(*)::int AS count, coalesce(sum(refund_total),0) AS amount
     FROM returns WHERE session_id = ${sessionId}::uuid GROUP BY refund_method ORDER BY refund_method`;
   const collections = await db.$queryRaw<any[]>`
-    SELECT method::text AS method, count(*)::int AS count, coalesce(sum(amount),0) AS amount
-    FROM credit_payments WHERE session_id = ${sessionId}::uuid GROUP BY method ORDER BY method`;
+    SELECT t.method::text AS method, count(*)::int AS count, coalesce(sum(t.amount),0) AS amount
+    FROM credit_payment_tenders t JOIN credit_payments p ON p.id = t.payment_id
+    WHERE p.session_id = ${sessionId}::uuid GROUP BY t.method ORDER BY t.method`;
   const movements = await db.$queryRaw<any[]>`
     SELECT type::text AS type, count(*)::int AS count, coalesce(sum(amount),0) AS amount
     FROM cash_movements WHERE session_id = ${sessionId}::uuid GROUP BY type`;

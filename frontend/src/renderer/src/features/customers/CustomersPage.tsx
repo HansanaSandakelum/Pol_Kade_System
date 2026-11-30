@@ -5,7 +5,7 @@ import { z } from 'zod';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Download, Pencil, Plus, Search, Upload, Wallet } from 'lucide-react';
 import { Page } from '@renderer/components/layout/AppShell';
-import { Badge, Button, DataTable, Drawer, Field, FilterBar, FilterItem, Input, KpiStat, Modal, PageHeader, Select, Spinner, StatusPill, Tabs, Textarea, type ColumnDef } from '@renderer/components/ui';
+import { Badge, Button, DataTable, Drawer, Field, FilterBar, FilterItem, Input, KpiStat, Modal, MoneyInput, PageHeader, Select, Spinner, StatusPill, Tabs, Textarea, type ColumnDef } from '@renderer/components/ui';
 import { customersApi } from '@renderer/api/customers';
 import { customerGroupsApi } from '@renderer/api/catalog';
 import { errorMessage } from '@renderer/api/client';
@@ -13,6 +13,7 @@ import { useServerList } from '@renderer/hooks/useList';
 import { formatMoney } from '@renderer/lib/money';
 import { fmtDate, fmtDateTime } from '@renderer/lib/format';
 import { useCan } from '@renderer/stores/authStore';
+import { useSettingsData } from '@renderer/hooks/useAppData';
 import { toast } from '@renderer/stores/toastStore';
 import type { Customer } from '@renderer/types/api';
 import { CreditAccountDrawer } from '../credit/CreditAccountDrawer';
@@ -21,14 +22,13 @@ import { ImportDialog, exportFile } from '../catalog/ImportExport';
 
 export function CustomersPage() {
   const canManage = useCan('customers.manage');
-  const [hasCredit, setHasCredit] = useState('');
   const [groupId, setGroupId] = useState('');
   const [edit, setEdit] = useState<Customer | 'new' | null>(null);
   const [view, setView] = useState<string | null>(null);
   const [quickCredit, setQuickCredit] = useState(false);
   const [importing, setImporting] = useState(false);
   const groups = useQuery({ queryKey: ['customer-groups'], queryFn: customerGroupsApi.all });
-  const list = useServerList('customers', customersApi.list, { hasCredit: hasCredit === '' ? undefined : hasCredit === 'yes', groupId: groupId || undefined });
+  const list = useServerList('customers', customersApi.list, { groupId: groupId || undefined });
 
   const columns: ColumnDef<Customer, unknown>[] = [
     {
@@ -94,13 +94,6 @@ export function CustomersPage() {
         <FilterItem label="Search">
           <Input leading={<Search className="h-4 w-4" />} value={list.search} onChange={(e) => list.setSearch(e.target.value)} placeholder="Name, phone or NIC" />
         </FilterItem>
-        <FilterItem label="Credit">
-          <Select value={hasCredit} onChange={(e) => setHasCredit(e.target.value)}>
-            <option value="">All customers</option>
-            <option value="yes">With credit account</option>
-            <option value="no">Without credit</option>
-          </Select>
-        </FilterItem>
         <FilterItem label="Group">
           <Select value={groupId} onChange={(e) => setGroupId(e.target.value)}>
             <option value="">All groups</option>
@@ -129,7 +122,7 @@ export function CustomersPage() {
       {importing && (
         <ImportDialog
           title="Import customers"
-          columns="name, phone, email, nic, address, notes"
+          columns="name, phone (required), email, nic, address, notes"
           onClose={() => setImporting(false)}
           run={(file, name, dry) => customersApi.importFile(file, name, dry)}
           onDone={() => void list.query.refetch()}
@@ -141,7 +134,7 @@ export function CustomersPage() {
 
 const CustomerSchema = z.object({
   name: z.string().min(2, 'Name is required'),
-  phone: z.string().regex(/^0\d{9}$/, '10 digits, e.g. 0771234567').or(z.literal('')),
+  phone: z.string().trim().min(1, 'Mobile number is required').regex(/^0\d{9}$/, '10 digits, e.g. 0771234567'),
   email: z.string().email('Invalid email').or(z.literal('')),
   nic: z.string().max(20),
   address: z.string().max(300),
@@ -153,6 +146,8 @@ type CustomerForm = z.infer<typeof CustomerSchema>;
 
 function CustomerForm({ customer, onClose }: { customer: Customer | null; onClose: () => void }) {
   const qc = useQueryClient();
+  const settings = useSettingsData();
+  const [creditLimit, setCreditLimit] = useState<number | null>(null); // null = shop default
   const groups = useQuery({ queryKey: ['customer-groups'], queryFn: customerGroupsApi.all });
   const { register, handleSubmit, formState } = useForm<CustomerForm>({
     resolver: zodResolver(CustomerSchema),
@@ -169,8 +164,8 @@ function CustomerForm({ customer, onClose }: { customer: Customer | null; onClos
   });
   const save = useMutation({
     mutationFn: (v: CustomerForm) => {
-      const body = { name: v.name, phone: v.phone || null, email: v.email || null, nic: v.nic || null, address: v.address || null, groupId: v.groupId || null, birthday: v.birthday || null, notes: v.notes || null };
-      return customer ? customersApi.update(customer.id, body) : customersApi.create(body);
+      const body = { name: v.name, phone: v.phone.trim(), email: v.email || null, nic: v.nic || null, address: v.address || null, groupId: v.groupId || null, birthday: v.birthday || null, notes: v.notes || null };
+      return customer ? customersApi.update(customer.id, body) : customersApi.create({ ...body, creditLimit: creditLimit ?? undefined });
     },
     onSuccess: () => {
       toast.success('Customer saved');
@@ -192,13 +187,23 @@ function CustomerForm({ customer, onClose }: { customer: Customer | null; onClos
         </Button>
       }
     >
+      {!customer && (
+        <p className="mb-4 rounded-lg bg-accent-tint px-3 py-2 text-sm text-accent-dark">
+          Every customer gets a credit account ({settings?.credit.termDays ?? 14}-day terms). Leave the credit limit empty to use the default {formatMoney(settings?.credit.defaultLimit)}. You can change it later in their Credit book.
+        </p>
+      )}
       <div className="grid grid-cols-2 gap-4">
         <Field label="Name" required error={formState.errors.name?.message}>
           <Input autoFocus {...register('name')} />
         </Field>
-        <Field label="Mobile" error={formState.errors.phone?.message}>
-          <Input {...register('phone')} />
+        <Field label="Mobile" required error={formState.errors.phone?.message}>
+          <Input inputMode="tel" {...register('phone')} placeholder="07XXXXXXXX" />
         </Field>
+        {!customer && (
+          <Field label="Credit limit" hint={`Empty = default ${formatMoney(settings?.credit.defaultLimit)}`} className="col-span-2">
+            <MoneyInput value={creditLimit} onChange={setCreditLimit} placeholder={formatMoney(settings?.credit.defaultLimit)} />
+          </Field>
+        )}
         <Field label="Email" error={formState.errors.email?.message}>
           <Input {...register('email')} />
         </Field>
