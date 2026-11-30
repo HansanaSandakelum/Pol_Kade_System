@@ -41,6 +41,8 @@ import { settingsRouter } from './modules/settings/routes';
 import { supplierReturnsRouter } from './modules/supplierReturns/routes';
 import { suppliersRouter } from './modules/suppliers/routes';
 import { usersRouter } from './modules/users/routes';
+import { cloudAdminRouter, cloudSyncRouter } from './modules/cloud/routes';
+import { syncRouter } from './modules/sync/routes';
 
 export function buildOpenApi() {
   return new OpenApiGeneratorV31(registry.definitions).generateDocument({
@@ -56,7 +58,9 @@ export function buildOpenApi() {
   });
 }
 
-export function buildApp() {
+/** mode: "shop" = the POS API (default); "cloud" = only the cloud sync endpoints (docs/SYNC.md). */
+export function buildApp(opts: { mode?: "shop" | "cloud" } = {}) {
+  const mode = opts.mode ?? env.APP_MODE;
   const app = express();
   app.disable('x-powered-by');
   app.set('trust proxy', false);
@@ -84,14 +88,23 @@ export function buildApp() {
       exposedHeaders: ['X-Access-Token', 'X-Request-Id', 'Content-Disposition', 'Idempotent-Replay'],
     }),
   );
-  app.use(express.json({ limit: '1mb' }));
+  // Cloud pushes carry up to ~3.5 MB per batch (serverless hosts cap requests at 4.5 MB).
+  app.use(express.json({ limit: mode === 'cloud' ? '4mb' : '1mb' }));
   app.use(maintenanceGuard);
-
-  fs.mkdirSync(env.UPLOAD_DIR, { recursive: true });
-  app.use('/uploads', express.static(env.UPLOAD_DIR, { fallthrough: false, index: false, dotfiles: 'deny', maxAge: '7d' }));
 
   const api = Router();
   api.use('/health', healthRouter);
+  if (mode === 'cloud') {
+    api.use('/sync', cloudSyncRouter);
+    api.use('/cloud', cloudAdminRouter);
+    app.use('/api/v1', api);
+    app.use(notFoundHandler);
+    app.use(errorHandler);
+    return app;
+  }
+
+  fs.mkdirSync(env.UPLOAD_DIR, { recursive: true });
+  app.use('/uploads', express.static(env.UPLOAD_DIR, { fallthrough: false, index: false, dotfiles: 'deny', maxAge: '7d' }));
   api.use('/auth', authRouter);
   api.use('/users', usersRouter);
   api.use('/roles', rolesRouter);
@@ -120,6 +133,7 @@ export function buildApp() {
   api.use('/expense-categories', expenseCategoriesRouter);
   api.use('/reports', reportsRouter);
   api.use('/backup', backupRouter);
+  api.use('/sync', syncRouter);
   app.use('/api/v1', api);
 
   if (env.ENABLE_DOCS) {

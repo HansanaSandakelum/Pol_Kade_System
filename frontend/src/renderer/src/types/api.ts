@@ -110,6 +110,8 @@ export interface Settings {
   targets: { dailySales: Money; monthlySales: Money };
   paymentMethods: { method: PaymentMethod; enabled: boolean; opensDrawer: boolean }[];
   receipt: { showLogo: boolean; showBarcode: boolean; showSavings: boolean; header: string; printCreditSlip: boolean; requireSignature: boolean };
+  /** Cloud sync: minutes between automatic syncs. */
+  sync?: { intervalMinutes: number };
 }
 
 export interface Health {
