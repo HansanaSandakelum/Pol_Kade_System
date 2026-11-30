@@ -79,6 +79,7 @@ enum PaymentMethod {
   gift_card
   store_credit
   loyalty
+  cheque
 }
 
 enum StockMovementType {
@@ -503,17 +504,36 @@ model CreditPayment {
   id          String                    @id @default(uuid(7)) @db.Uuid
   customerId  String                    @map("customer_id") @db.Uuid
   amount      BigInt
-  method      PaymentMethod
+  /// The single method used, or null when the payment was split across several (see tenders).
+  method      PaymentMethod?
   reference   String?
   sessionId   String?                   @map("session_id") @db.Uuid
   receivedBy  String                    @map("received_by") @db.Uuid
   note        String?
   createdAt   DateTime                  @default(now()) @map("created_at") @db.Timestamptz(6)
   allocations CreditPaymentAllocation[]
+  tenders     CreditPaymentTender[]
 
   @@index([customerId, createdAt])
   @@index([createdAt])
   @@map("credit_payments")
+}
+
+/// One part of a credit payment: e.g. Rs 2,000 cash + Rs 5,000 cheque in a single receipt.
+model CreditPaymentTender {
+  id        String        @id @default(uuid(7)) @db.Uuid
+  paymentId String        @map("payment_id") @db.Uuid
+  method    PaymentMethod
+  amount    BigInt
+  /// Cheque number / bank transfer reference / card approval code.
+  reference String?
+  /// Method details: cheque {number, bank, branch, chequeDate, drawer}, bank {bank, reference, transferDate, fromAccount}, card {cardType, last4, holderName}.
+  details   Json?
+  payment   CreditPayment @relation(fields: [paymentId], references: [id], onDelete: Restrict)
+
+  @@index([paymentId])
+  @@index([method, reference])
+  @@map("credit_payment_tenders")
 }
 
 model CreditPaymentAllocation {

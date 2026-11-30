@@ -332,8 +332,9 @@ export async function creditReport(q: { from?: string; to?: string }) {
   const r = businessRange(from, to, settings.locale.timezone);
   const [summary, aging, accounts] = await Promise.all([credit.summary(), credit.aging(), credit.listAccounts({ page: 1, pageSize: 100000, status: 'overdue' })]);
   const collections = await prisma.$queryRaw<any[]>`
-    SELECT method::text AS method, count(*) AS count, sum(amount) AS amount FROM credit_payments
-    WHERE created_at >= ${r.start} AND created_at < ${r.end} GROUP BY 1 ORDER BY 1`;
+    SELECT t.method::text AS method, count(*) AS count, sum(t.amount) AS amount
+    FROM credit_payment_tenders t JOIN credit_payments p ON p.id = t.payment_id
+    WHERE p.created_at >= ${r.start} AND p.created_at < ${r.end} GROUP BY 1 ORDER BY 1`;
   const newCredit = await prisma.$queryRaw<any[]>`
     SELECT to_char(s.business_date, 'YYYY-MM-DD') AS date, count(*) AS count, sum(b.amount) AS amount
     FROM credit_bills b JOIN sales s ON s.id = b.sale_id

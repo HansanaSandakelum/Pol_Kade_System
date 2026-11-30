@@ -5,7 +5,7 @@ import { formatMoney } from '@renderer/lib/money';
 import { fmtDateTime, fmtDay, fmtQty } from '@renderer/lib/format';
 import { Code128 } from './code128';
 
-const PAY_LABEL: Record<string, string> = { cash: 'Cash', card: 'Card', credit: 'Credit (on account)', qr: 'QR payment', bank: 'Bank transfer', gift_card: 'Gift card', store_credit: 'Store credit', loyalty: 'Loyalty points' };
+const PAY_LABEL: Record<string, string> = { cash: 'Cash', card: 'Card', credit: 'Credit (on account)', qr: 'QR payment', bank: 'Bank transfer', cheque: 'Cheque', gift_card: 'Gift card', store_credit: 'Store credit', loyalty: 'Loyalty points' };
 
 function css(widthMm: 58 | 80) {
   const w = widthMm === 58 ? 48 : 72; // printable width
@@ -206,7 +206,11 @@ export function sessionReportHtml(r: SessionReport, s: Settings, widthMm: 58 | 8
   );
 }
 
-export function paymentReceiptHtml(p: { customerName: string; phone: string | null; amount: number; method: string; reference?: string; newBalance: number; allocations: { label: string; amount: number }[]; cashier: string }, s: Settings, widthMm: 58 | 80) {
+export function paymentReceiptHtml(
+  p: { customerName: string; phone: string | null; amount: number; tenders: { label: string; amount: number }[]; newBalance: number; allocations: { label: string; amount: number }[]; cashier: string },
+  s: Settings,
+  widthMm: 58 | 80,
+) {
   return html(
     widthMm,
     <div className="r">
@@ -218,7 +222,11 @@ export function paymentReceiptHtml(p: { customerName: string; phone: string | nu
       {p.phone && <Row l="Phone" r={p.phone} />}
       <Row l="Received by" r={p.cashier} />
       <hr />
-      <Row l={`Paid (${PAY_LABEL[p.method] ?? p.method}${p.reference ? ` ${p.reference}` : ''})`} r={formatMoney(p.amount)} b />
+      {p.tenders.map((t, i) => (
+        <Row key={`t${i}`} l={<span className="sm">{t.label}</span>} r={formatMoney(t.amount)} />
+      ))}
+      <Row l="Total paid" r={formatMoney(p.amount)} b />
+      <div className="sm">Applied to:</div>
       {p.allocations.map((a, i) => (
         <Row key={i} l={<span className="sm">→ {a.label}</span>} r={<span className="sm">{formatMoney(a.amount)}</span>} />
       ))}

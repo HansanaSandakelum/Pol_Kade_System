@@ -1,12 +1,20 @@
 import { del, download, get, getList, patch, post, upload } from './client';
 import type { Aging, CreditAccountRow, CreditBill, CreditSnapshot, CreditSummary, Customer, Ledger, ListQuery, SaleListRow } from '@renderer/types/api';
 
-export type CustomerInput = Partial<Pick<Customer, 'name' | 'phone' | 'email' | 'nic' | 'address' | 'groupId' | 'notes' | 'birthday'>>;
+/** One part of a credit payment. Card: only the last 4 digits are ever stored. */
+export type CreditTender =
+  | { method: 'cash'; amount: number }
+  | { method: 'cheque'; amount: number; cheque: { number: string; bank: string; branch?: string; chequeDate: string; drawer?: string } }
+  | { method: 'card'; amount: number; card: { cardType: 'visa' | 'mastercard' | 'amex' | 'other'; last4: string; holderName: string } }
+  | { method: 'bank'; amount: number; bankTransfer: { bank: string; reference: string; transferDate: string; fromAccount?: string } };
+
+export type CustomerInput =Partial<Pick<Customer, 'name' | 'phone' | 'email' | 'nic' | 'address' | 'groupId' | 'notes' | 'birthday'>>;
 
 export const customersApi = {
   list: (q: ListQuery & { hasCredit?: boolean; groupId?: string; includeWalkIn?: boolean }) => getList<Customer>('/customers', q),
   get: (id: string) => get<Customer>(`/customers/${id}`),
-  create: (b: CustomerInput) => post<Customer>('/customers', b),
+  /** creditLimit: opening credit limit (cents); omitted → the shop default. */
+  create: (b: CustomerInput & { creditLimit?: number }) => post<Customer>('/customers', b),
   update: (id: string, b: CustomerInput) => patch<Customer>(`/customers/${id}`, b),
   remove: (id: string) => del(`/customers/${id}`),
   quickCredit: (b: { name: string; phone: string; nic?: string; address?: string; limit?: number }) =>
@@ -23,8 +31,8 @@ export const creditApi = {
   aging: () => get<Aging>('/credit/aging'),
   ledger: (customerId: string, from?: string, to?: string) => get<Ledger>(`/credit/accounts/${customerId}/ledger`, { from, to }),
   openBills: (customerId: string) => get<CreditBill[]>(`/credit/accounts/${customerId}/open-bills`),
-  pay: (customerId: string, b: { amount: number; method: string; reference?: string; sessionId?: string; note?: string; allocations?: { billId: string; amount: number }[] }, key: string) =>
-    post<{ payment: { id: string; amount: number; allocations: { creditBillId: string; amount: number }[] }; balance: number; credit: CreditSnapshot }>(
+  pay: (customerId: string, b: { tenders: CreditTender[]; sessionId?: string; note?: string; allocations?: { billId: string; amount: number }[] }, key: string) =>
+    post<{ payment: { id: string; amount: number; allocations: { creditBillId: string; amount: number }[]; tenders: { method: CreditTender['method']; amount: number; reference: string | null }[] }; balance: number; credit: CreditSnapshot }>(
       `/credit/accounts/${customerId}/payments`,
       b,
       { headers: { 'Idempotency-Key': key } },

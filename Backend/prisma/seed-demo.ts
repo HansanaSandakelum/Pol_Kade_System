@@ -19,7 +19,7 @@ import { PERMISSIONS } from '../src/lib/permissions';
 import { pinFingerprint } from '../src/lib/tokens';
 import type { Actor } from '../src/middleware/auth';
 import { hashSecret } from '../src/modules/auth/service';
-import { quickCredit, receivePayment, refreshAccountStatuses, updateAccount, verify } from '../src/modules/credit/service';
+import { ensureCreditAccount, quickCredit, receivePayment, refreshAccountStatuses, updateAccount, verify } from '../src/modules/credit/service';
 import { createGrn } from '../src/modules/grns/service';
 import { createReturn, voidSale } from '../src/modules/returns/service';
 import { createSale, quote } from '../src/modules/sales/service';
@@ -322,11 +322,13 @@ async function main() {
         customers.push({ id: r.customer.id, plan });
       } else {
         const c = await prisma.customer.create({ data: { name, phone, address: rnd() < 0.5 ? 'Colombo' : null } });
+        // Every registered customer is a credit customer; these ones just haven't used it yet.
+        await ensureCreditAccount(prisma, c.id, settings);
         customers.push({ id: c.id });
       }
     }
     const creditCustomers = customers.filter((c) => c.plan);
-    console.log('✔ 30 customers (10 with credit accounts)');
+    console.log('✔ 30 credit customers (10 with credit history)');
 
     const expenseCats = await prisma.expenseCategory.findMany();
     let salesCount = 0;
@@ -399,8 +401,8 @@ async function main() {
         for (const c of creditCustomers) {
           const acc = await prisma.creditAccount.findUniqueOrThrow({ where: { customerId: c.id } });
           if (acc.balance <= 0n) continue;
-          if (c.plan === 'ok' && d % 7 === 0) await receivePayment(cashier, c.id, { amount: Number(acc.balance), method: 'cash', sessionId: session.id });
-          if (c.plan === 'blocked' && d % 15 === 0 && d > 30) await receivePayment(cashier, c.id, { amount: Math.min(Number(acc.balance), 50000), method: 'cash', sessionId: session.id });
+          if (c.plan === 'ok' && d % 7 === 0) await receivePayment(cashier, c.id, { tenders: [{ method: 'cash', amount: Number(acc.balance) }], sessionId: session.id });
+          if (c.plan === 'blocked' && d % 15 === 0 && d > 30) await receivePayment(cashier, c.id, { tenders: [{ method: 'cash', amount: Math.min(Number(acc.balance), 50000) }], sessionId: session.id });
         }
         if (d % 3 === 0) {
           const cat = pick(expenseCats);

@@ -24,7 +24,7 @@ describe('register sessions, inventory, reports, backup', () => {
     await sell(cashier, session, { lines: [{ productId: p.id, qty: 1 }], payments: [{ method: 'card', amount: 10000, reference: 'VISA 1234' }], total: 10000 });
     const c = await quickCredit(cashier, 'Lal', '0779999999');
     await sell(cashier, session, { customerId: c.id, lines: [{ productId: p.id, qty: 2 }], payments: [{ method: 'credit', amount: 20000 }], total: 20000 });
-    await api().post(`/api/v1/credit/accounts/${c.id}/payments`).set(auth(cashier)).send({ amount: 5000, method: 'cash', sessionId: session });
+    await api().post(`/api/v1/credit/accounts/${c.id}/payments`).set(auth(cashier)).send({ tenders: [{ method: 'cash', amount: 5000 }], sessionId: session });
     await api().post(`/api/v1/register-sessions/${session}/cash-movement`).set(auth(cashier)).send({ type: 'in', amount: 20000, reason: 'Change from bank' });
     const outDenied = await api().post(`/api/v1/register-sessions/${session}/cash-movement`).set(auth(cashier)).send({ type: 'out', amount: 1000, reason: 'Petty' });
     expect(outDenied.body.error.code).toBe('OVERRIDE_REQUIRED');
