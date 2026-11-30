@@ -470,8 +470,10 @@ function GrnDialog({ po, onClose }: { po: PurchaseOrder | null; onClose: () => v
   const [invoiceNo, setInvoiceNo] = useState('');
   const [invoiceDate, setInvoiceDate] = useState('');
   const [discount, setDiscount] = useState<number | null>(0);
-  const [paid, setPaid] = useState<number | null>(0);
-  const [method, setMethod] = useState('cash');
+  const [cashPaid, setCashPaid] = useState<number | null>(0);
+  const [cardPaid, setCardPaid] = useState<number | null>(0);
+  const [chequePaid, setChequePaid] = useState<number | null>(0);
+  const [step, setStep] = useState<'details' | 'payment'>('details');
   const [lines, setLines] = useState<GrnLine[] | null>(po ? null : []);
   const [key] = useState(() => crypto.randomUUID());
   if (po && lines === null && full.data) {
@@ -482,8 +484,16 @@ function GrnDialog({ po, onClose }: { po: PurchaseOrder | null; onClose: () => v
     );
   }
   const ls = lines ?? [];
+  const receivedLines = ls.filter((l) => (l.qty ?? 0) + (l.free ?? 0) > 0);
   const subtotal = ls.reduce((a, l) => a + lineAmount(l.cost ?? 0, l.qty ?? 0), 0);
   const total = subtotal - (discount ?? 0);
+  const paidTotal = (cashPaid ?? 0) + (cardPaid ?? 0) + (chequePaid ?? 0);
+  const payments = [
+    ...(cashPaid && cashPaid > 0 ? [{ amount: cashPaid, method: 'cash' as const }] : []),
+    ...(cardPaid && cardPaid > 0 ? [{ amount: cardPaid, method: 'card' as const }] : []),
+    ...(chequePaid && chequePaid > 0 ? [{ amount: chequePaid, method: 'cheque' as const }] : []),
+  ];
+  const invalidPayment = [cashPaid, cardPaid, chequePaid].some((amount) => amount != null && amount < 0) || paidTotal > total;
   const upd = (id: string, patch: Partial<GrnLine>) => setLines((x) => (x ?? []).map((l) => (l.productId === id ? { ...l, ...patch } : l)));
   const m = useMutation({
     mutationFn: () =>
@@ -494,12 +504,9 @@ function GrnDialog({ po, onClose }: { po: PurchaseOrder | null; onClose: () => v
           invoiceNo: invoiceNo || undefined,
           invoiceDate: invoiceDate || undefined,
           discount: discount ?? 0,
-          paidAmount: paid ?? 0,
-          paymentMethod: method,
-          sessionId: method === 'cash' && paid ? session.data?.id : undefined,
-          lines: ls
-            .filter((l) => (l.qty ?? 0) + (l.free ?? 0) > 0)
-            .map((l) => ({ productId: l.productId, qty: l.qty ?? 0, freeQty: l.free ?? 0, unitCost: l.cost ?? 0, batchNo: l.batchNo || undefined, expiryDate: l.expiry || undefined, newSellingPrice: l.newPrice ?? undefined })),
+          payments,
+          sessionId: cashPaid && cashPaid > 0 ? session.data?.id : undefined,
+          lines: receivedLines.map((l) => ({ productId: l.productId, qty: l.qty ?? 0, freeQty: l.free ?? 0, unitCost: l.cost ?? 0, batchNo: l.batchNo || undefined, expiryDate: l.expiry || undefined, newSellingPrice: l.newPrice ?? undefined })),
         },
         key,
       ),
@@ -517,108 +524,139 @@ function GrnDialog({ po, onClose }: { po: PurchaseOrder | null; onClose: () => v
       open
       onClose={onClose}
       title={po ? `Receive goods — ${po.poNo}` : 'Receive goods (GRN)'}
-      description="Stock and average cost update immediately. Batch & expiry are needed for batch-tracked items (FEFO)."
+      description={
+        step === 'details'
+          ? 'Enter the received goods and invoice details. Stock updates when you save the GRN.'
+          : 'Optionally record a payment now, then save the GRN.'
+      }
       size="full"
       footer={
         <>
           <span className="mr-auto text-sm">
             Subtotal {formatMoney(subtotal)} · Discount {formatMoney(discount)} · <b className="text-base">Total {formatMoney(total)}</b>
+            {step === 'payment' && <> · Due {formatMoney(Math.max(total - paidTotal, 0))}</>}
           </span>
-          <Button loading={m.isPending} disabled={!supplierId || !ls.length || total < 0} onClick={() => m.mutate()}>
-            Save GRN
-          </Button>
+          {step === 'details' ? (
+            <Button disabled={!supplierId || !receivedLines.length || total < 0} onClick={() => setStep('payment')}>
+              Next
+            </Button>
+          ) : (
+            <>
+              <Button variant="secondary" disabled={m.isPending} onClick={() => setStep('details')}>
+                Back
+              </Button>
+              <Button loading={m.isPending} disabled={invalidPayment} onClick={() => m.mutate()}>
+                Save GRN
+              </Button>
+            </>
+          )}
         </>
       }
     >
-      <div className="grid grid-cols-6 gap-4">
-        <Field label="Supplier" required className="col-span-2">
-          <Select value={supplierId} onChange={(e) => setSupplierId(e.target.value)} disabled={!!po}>
-            <option value="">Choose…</option>
-            {suppliers.data?.items.map((s) => (
-              <option key={s.id} value={s.id}>
-                {s.name}
-              </option>
-            ))}
-          </Select>
-        </Field>
-        <Field label="Invoice no.">
-          <Input value={invoiceNo} onChange={(e) => setInvoiceNo(e.target.value)} />
-        </Field>
-        <Field label="Invoice date">
-          <Input type="date" value={invoiceDate} onChange={(e) => setInvoiceDate(e.target.value)} />
-        </Field>
-        <Field label="Discount (Rs.)">
-          <MoneyInput value={discount} onChange={setDiscount} />
-        </Field>
-        <Field label="Paid now">
-          <div className="flex gap-1">
-            <MoneyInput value={paid} onChange={setPaid} />
-            <Select value={method} onChange={(e) => setMethod(e.target.value)} className="w-24">
-              <option value="cash">Cash</option>
-              <option value="bank">Bank</option>
-              <option value="card">Card</option>
-            </Select>
+      {step === 'details' ? (
+        <>
+          <div className="grid grid-cols-5 gap-4">
+            <Field label="Supplier" required className="col-span-2">
+              <Select value={supplierId} onChange={(e) => setSupplierId(e.target.value)} disabled={!!po}>
+                <option value="">Choose…</option>
+                {suppliers.data?.items.map((s) => (
+                  <option key={s.id} value={s.id}>
+                    {s.name}
+                  </option>
+                ))}
+              </Select>
+            </Field>
+            <Field label="Invoice no.">
+              <Input value={invoiceNo} onChange={(e) => setInvoiceNo(e.target.value)} />
+            </Field>
+            <Field label="Invoice date">
+              <Input type="date" value={invoiceDate} onChange={(e) => setInvoiceDate(e.target.value)} />
+            </Field>
+            <Field label="Discount (Rs.)">
+              <MoneyInput value={discount} onChange={setDiscount} />
+            </Field>
           </div>
-        </Field>
-      </div>
-      {!po && (
-        <div className="mt-4">
-          <ProductPicker onPick={(p) => setLines((x) => ((x ?? []).some((l) => l.productId === p.id) ? x : [...(x ?? []), { productId: p.id, name: p.name, qty: 1, free: 0, cost: null, batchNo: '', expiry: '', newPrice: null }]))} />
-        </div>
-      )}
-      {po && !lines ? (
-        <Spinner />
+          {!po && (
+            <div className="mt-4">
+              <ProductPicker onPick={(p) => setLines((x) => ((x ?? []).some((l) => l.productId === p.id) ? x : [...(x ?? []), { productId: p.id, name: p.name, qty: 1, free: 0, cost: null, batchNo: '', expiry: '', newPrice: null }]))} />
+            </div>
+          )}
+          {po && !lines ? (
+            <Spinner />
+          ) : (
+            <table className="mt-4 w-full text-sm">
+              <thead>
+                <tr className="text-label text-muted">
+                  <th className="py-2 text-left">Product</th>
+                  <th className="w-24 text-right">Qty</th>
+                  <th className="w-20 text-right">Free</th>
+                  <th className="w-32 text-right">Unit cost</th>
+                  <th className="w-28">Batch</th>
+                  <th className="w-36">Expiry</th>
+                  <th className="w-32 text-right">New price</th>
+                  <th className="w-28 text-right">Line</th>
+                  <th className="w-6" />
+                </tr>
+              </thead>
+              <tbody>
+                {ls.map((l) => (
+                  <tr key={l.productId} className="border-t border-line/60">
+                    <td className="py-1.5">
+                      {l.name}
+                      <div className="text-[11px] text-muted">now sells at {formatMoney(byId.get(l.productId)?.price)}</div>
+                    </td>
+                    <td className="pl-1"><NumberInput value={l.qty} decimals={3} min={0} onChange={(v) => upd(l.productId, { qty: v })} /></td>
+                    <td className="pl-1"><NumberInput value={l.free} decimals={3} min={0} onChange={(v) => upd(l.productId, { free: v })} /></td>
+                    <td className="pl-1"><MoneyInput value={l.cost} onChange={(v) => upd(l.productId, { cost: v })} /></td>
+                    <td className="pl-1"><Input value={l.batchNo} onChange={(e) => upd(l.productId, { batchNo: e.target.value })} /></td>
+                    <td className="pl-1"><Input type="date" value={l.expiry} onChange={(e) => upd(l.productId, { expiry: e.target.value })} /></td>
+                    <td className="pl-1"><MoneyInput value={l.newPrice} onChange={(v) => upd(l.productId, { newPrice: v })} placeholder="keep" /></td>
+                    <td className="text-right tabular-nums">{formatMoney(lineAmount(l.cost ?? 0, l.qty ?? 0))}</td>
+                    <td className="pl-1">
+                      <button onClick={() => setLines((x) => (x ?? []).filter((y) => y.productId !== l.productId))} className="rounded-lg p-1.5 text-muted transition-colors hover:bg-danger-tint hover:text-danger" aria-label="Remove">
+                        <Trash2 className="h-4 w-4" />
+                      </button>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          )}
+        </>
       ) : (
-        <table className="mt-4 w-full text-sm">
-          <thead>
-            <tr className="text-label text-muted">
-              <th className="py-2 text-left">Product</th>
-              <th className="w-24 text-right">Qty</th>
-              <th className="w-20 text-right">Free</th>
-              <th className="w-32 text-right">Unit cost</th>
-              <th className="w-28">Batch</th>
-              <th className="w-36">Expiry</th>
-              <th className="w-32 text-right">New price</th>
-              <th className="w-28 text-right">Line</th>
-              <th className="w-6" />
-            </tr>
-          </thead>
-          <tbody>
-            {ls.map((l) => (
-              <tr key={l.productId} className="border-t border-line/60">
-                <td className="py-1.5">
-                  {l.name}
-                  <div className="text-[11px] text-muted">now sells at {formatMoney(byId.get(l.productId)?.price)}</div>
-                </td>
-                <td className="pl-1"><NumberInput value={l.qty} decimals={3} min={0} onChange={(v) => upd(l.productId, { qty: v })} /></td>
-                <td className="pl-1"><NumberInput value={l.free} decimals={3} min={0} onChange={(v) => upd(l.productId, { free: v })} /></td>
-                <td className="pl-1"><MoneyInput value={l.cost} onChange={(v) => upd(l.productId, { cost: v })} /></td>
-                <td className="pl-1"><Input value={l.batchNo} onChange={(e) => upd(l.productId, { batchNo: e.target.value })} /></td>
-                <td className="pl-1"><Input type="date" value={l.expiry} onChange={(e) => upd(l.productId, { expiry: e.target.value })} /></td>
-                <td className="pl-1"><MoneyInput value={l.newPrice} onChange={(v) => upd(l.productId, { newPrice: v })} placeholder="keep" /></td>
-                <td className="text-right tabular-nums">{formatMoney(lineAmount(l.cost ?? 0, l.qty ?? 0))}</td>
-                <td className="pl-1">
-                  <button onClick={() => setLines((x) => (x ?? []).filter((y) => y.productId !== l.productId))} className="rounded-lg p-1.5 text-muted transition-colors hover:bg-danger-tint hover:text-danger" aria-label="Remove">
-                    <Trash2 className="h-4 w-4" />
-                  </button>
-                </td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
+        <div className="max-w-xl space-y-4">
+          <div className="rounded-lg border border-line/60 p-4">
+            <div className="flex justify-between"><span>GRN total</span><span className="font-semibold">{formatMoney(total)}</span></div>
+            <div className="mt-1 flex justify-between text-muted"><span>Paid now</span><span>{formatMoney(paidTotal)}</span></div>
+            <div className="mt-1 flex justify-between text-muted"><span>Balance due after payment</span><span>{formatMoney(Math.max(total - paidTotal, 0))}</span></div>
+          </div>
+          <div className="grid gap-4 sm:grid-cols-3">
+            <Field label="Cash">
+              <MoneyInput value={cashPaid} onChange={setCashPaid} />
+            </Field>
+            <Field label="Card">
+              <MoneyInput value={cardPaid} onChange={setCardPaid} />
+            </Field>
+            <Field label="Cheque">
+              <MoneyInput value={chequePaid} onChange={setChequePaid} />
+            </Field>
+          </div>
+          {invalidPayment && <p className="text-sm text-danger">Payment amounts cannot exceed the GRN total.</p>}
+        </div>
       )}
     </Modal>
   );
 }
 
 function GrnsTab() {
+  const qc = useQueryClient();
   const list = useServerList('grns', purchasesApi.grns, {});
   const [view, setView] = useState<string | null>(null);
   const grn = useQuery({ queryKey: ['grn', view], queryFn: () => purchasesApi.grn(view!), enabled: !!view });
   return (
     <>
       <div className="mb-4">
-        <Input leading={<Search className="h-4 w-4" />} value={list.search} onChange={(e) => list.setSearch(e.target.value)} placeholder="GRN or invoice number" />
+        <Input leading={<Search className="h-4 w-4" />} value={list.search} onChange={(e) => list.setSearch(e.target.value)} placeholder="GRN, PO or invoice number" />
       </div>
       <DataTable
         data={list.items}
@@ -627,10 +665,17 @@ function GrnsTab() {
         onRowClick={(g) => setView(g.id)}
         columns={[
           { id: 'grnNo', header: 'GRN', cell: ({ row }) => <span className="font-medium">{row.original.grnNo}</span> },
+          { id: 'poNo', header: 'PO', cell: ({ row }) => row.original.poNo ?? '—' },
           { id: 'supplier', header: 'Supplier', cell: ({ row }) => row.original.supplier?.name },
           { id: 'invoiceNo', header: 'Invoice', cell: ({ row }) => row.original.invoiceNo ?? '—' },
           { id: 'createdAt', header: 'Received', cell: ({ row }) => fmtDateTime(row.original.createdAt) },
           { id: 'total', header: 'Total', meta: { align: 'right' }, cell: ({ row }) => formatMoney(row.original.total) },
+          {
+            id: 'outstanding',
+            header: 'Outstanding',
+            meta: { align: 'right' },
+            cell: ({ row }) => formatMoney(Math.max(row.original.total - row.original.paidAmount - row.original.returnedAmount, 0)),
+          },
           { id: 'status', header: 'Payment', cell: ({ row }) => <StatusPill status={row.original.status} /> },
         ]}
       />
@@ -639,27 +684,102 @@ function GrnsTab() {
           {!grn.data ? (
             <Spinner />
           ) : (
-            <table className="w-full text-sm">
-              <tbody>
-                {grn.data.lines?.map((l) => (
-                  <tr key={l.id} className="border-b border-line/60">
-                    <td className="py-1.5">{l.product?.name}</td>
-                    <td className="text-right tabular-nums">
-                      {fmtQty(l.qty)}
-                      {l.freeQty > 0 && ` + ${fmtQty(l.freeQty)} free`}
-                    </td>
-                    <td className="text-right tabular-nums">{formatMoney(l.unitCost)}</td>
-                    <td className="text-muted">{l.batchNo ?? ''}</td>
-                    <td className="text-muted">{fmtDay(l.expiryDate)}</td>
-                    <td className="text-right tabular-nums">{formatMoney(l.lineTotal)}</td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
+            <GrnDetailsPanel
+              grn={grn.data}
+              onPaid={() => {
+                void grn.refetch();
+                void qc.invalidateQueries({ queryKey: ['grns'] });
+              }}
+            />
           )}
         </Drawer>
       )}
     </>
+  );
+}
+
+function GrnDetailsPanel({ grn, onPaid }: { grn: Grn; onPaid: () => void }) {
+  const session = useCurrentSession();
+  const [cash, setCash] = useState<number | null>(0);
+  const [card, setCard] = useState<number | null>(0);
+  const [cheque, setCheque] = useState<number | null>(0);
+  const [key, setKey] = useState(() => crypto.randomUUID());
+  const outstanding = Math.max(grn.total - grn.paidAmount - grn.returnedAmount, 0);
+  const paidNow = (cash ?? 0) + (card ?? 0) + (cheque ?? 0);
+  const payments = [
+    ...(cash && cash > 0 ? [{ amount: cash, method: 'cash' as const }] : []),
+    ...(card && card > 0 ? [{ amount: card, method: 'card' as const }] : []),
+    ...(cheque && cheque > 0 ? [{ amount: cheque, method: 'cheque' as const }] : []),
+  ];
+  const invalidPayment = [cash, card, cheque].some((amount) => amount != null && amount < 0) || paidNow <= 0 || paidNow > outstanding;
+  const payment = useMutation({
+    mutationFn: () =>
+      purchasesApi.payGrn(
+        grn.id,
+        { payments, sessionId: cash && cash > 0 ? session.data?.id : undefined },
+        key,
+      ),
+    onSuccess: () => {
+      toast.success('Payment recorded');
+      setCash(0);
+      setCard(0);
+      setCheque(0);
+      setKey(crypto.randomUUID());
+      onPaid();
+    },
+    onError: (e) => toast.error('Payment not saved', errorMessage(e)),
+  });
+
+  return (
+    <div className="space-y-5">
+      <table className="w-full text-sm">
+        <tbody>
+          {grn.lines?.map((l) => (
+            <tr key={l.id} className="border-b border-line/60">
+              <td className="py-1.5">{l.product?.name}</td>
+              <td className="text-right tabular-nums">
+                {fmtQty(l.qty)}
+                {l.freeQty > 0 && ` + ${fmtQty(l.freeQty)} free`}
+              </td>
+              <td className="text-right tabular-nums">{formatMoney(l.unitCost)}</td>
+              <td className="text-muted">{l.batchNo ?? ''}</td>
+              <td className="text-muted">{fmtDay(l.expiryDate)}</td>
+              <td className="text-right tabular-nums">{formatMoney(l.lineTotal)}</td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+      <section className="rounded-lg border border-line/60 p-4">
+        <div className="flex justify-between"><span>GRN total</span><span>{formatMoney(grn.total)}</span></div>
+        <div className="mt-1 flex justify-between text-muted"><span>Paid</span><span>{formatMoney(grn.paidAmount)}</span></div>
+        <div className="mt-1 flex justify-between font-semibold"><span>Outstanding</span><span>{formatMoney(outstanding)}</span></div>
+        {outstanding > 0 && (
+          <div className="mt-4 space-y-3 border-t border-line/60 pt-4">
+            <h4 className="font-semibold">Pay now</h4>
+            <div className="grid gap-3 sm:grid-cols-3">
+              <Field label="Cash">
+                <MoneyInput value={cash} onChange={setCash} />
+              </Field>
+              <Field label="Card">
+                <MoneyInput value={card} onChange={setCard} />
+              </Field>
+              <Field label="Cheque">
+                <MoneyInput value={cheque} onChange={setCheque} />
+              </Field>
+            </div>
+            <div className="flex justify-between text-sm text-muted">
+              <span>Paying now</span><span>{formatMoney(paidNow)}</span>
+            </div>
+            {paidNow > outstanding && <p className="text-sm text-danger">Payment cannot exceed the outstanding balance.</p>}
+            <div className="flex justify-end">
+              <Button loading={payment.isPending} disabled={invalidPayment} onClick={() => payment.mutate()}>
+                Pay now
+              </Button>
+            </div>
+          </div>
+        )}
+      </section>
+    </div>
   );
 }
 

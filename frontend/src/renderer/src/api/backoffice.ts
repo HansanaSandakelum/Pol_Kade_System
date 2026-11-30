@@ -54,6 +54,8 @@ export const purchasesApi = {
     get<{ count: number; groups: { supplierId: string | null; supplierName: string | null; items: { productId: string; sku: string; name: string; qty: number; reorderLevel: number; suggestedQty: number; unitCost: number }[] }[] }>('/purchase-orders/suggest'),
   grns: (q: ListQuery & { supplierId?: string; status?: string }) => getList<Grn>('/grns', q),
   grn: (id: string) => get<Grn>(`/grns/${id}`),
+  payGrn: (id: string, b: { payments: { amount: number; method: 'cash' | 'card' | 'cheque' | 'qr' }[]; sessionId?: string }, key: string) =>
+    post(`/grns/${id}/payments`, b, { headers: { 'Idempotency-Key': key } }),
   createGrn: (
     b: {
       supplierId: string;
@@ -63,6 +65,7 @@ export const purchasesApi = {
       discount?: number;
       paidAmount?: number;
       paymentMethod?: string;
+      payments?: { amount: number; method: 'cash' | 'card' | 'cheque' | 'qr' }[];
       sessionId?: string;
       lines: { productId: string; qty: number; freeQty?: number; unitCost: number; batchNo?: string; expiryDate?: string; newSellingPrice?: number }[];
     },

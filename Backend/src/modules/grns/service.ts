@@ -20,8 +20,14 @@ export interface GrnInput {
   discount?: number;
   paidAmount?: number;
   paymentMethod?: 'cash' | 'card' | 'bank' | 'qr';
+  payments?: { amount: number; method: 'cash' | 'card' | 'cheque' | 'qr' }[];
   sessionId?: string;
   lines: { productId: string; qty: number; freeQty?: number; unitCost: number; batchNo?: string; expiryDate?: string; newSellingPrice?: number }[];
+}
+
+export interface GrnPaymentInput {
+  payments: { amount: number; method: 'cash' | 'card' | 'cheque' | 'qr' }[];
+  sessionId?: string;
 }
 
 export async function createGrn(actor: Actor, body: GrnInput) {
@@ -135,14 +141,21 @@ export async function createGrn(actor: Actor, body: GrnInput) {
       // Supplier ledger (+ optional payment on receipt).
       const locked = await lockSupplier(tx, supplier.id);
       let balance = await supplierLedger(tx, supplier.id, locked!.balance, { type: 'grn', refType: 'grn', refId: grn.id, referenceNo: body.invoiceNo ?? grnNo, credit: total, userId: actor.userId });
-      if (body.paidAmount && body.paidAmount > 0) {
-        if (BigInt(body.paidAmount) > total) throw validation('Paid amount is more than the GRN total');
+      if (body.payments && (body.paidAmount !== undefined || body.paymentMethod !== undefined)) {
+        throw validation('Use either payments or paidAmount/paymentMethod, not both');
+      }
+      const payments =
+        body.payments ??
+        (body.paidAmount && body.paidAmount > 0 ? [{ amount: body.paidAmount, method: body.paymentMethod ?? 'cash' }] : []);
+      const paidTotal = payments.reduce((sum, payment) => sum + BigInt(payment.amount), 0n);
+      if (paidTotal > total) throw validation('Paid amount is more than the GRN total');
+      for (const payment of payments) {
         const r = await paySupplierTx(tx, actor, supplier.id, balance, {
-          amount: body.paidAmount,
-          method: body.paymentMethod ?? 'cash',
-          sessionId: body.sessionId,
+          amount: payment.amount,
+          method: payment.method,
+          sessionId: payment.method === 'cash' ? body.sessionId : undefined,
           reference: body.invoiceNo ?? grnNo,
-          allocations: [{ grnId: grn.id, amount: body.paidAmount }],
+          allocations: [{ grnId: grn.id, amount: payment.amount }],
         });
         balance = r.balance;
       }
@@ -157,13 +170,38 @@ export async function listGrns(q: { supplierId?: string; status?: string; page: 
   const where: any = {};
   if (q.supplierId) where.supplierId = q.supplierId;
   if (q.status) where.status = q.status;
-  if (q.search) where.OR = [{ grnNo: { contains: q.search, mode: 'insensitive' } }, { invoiceNo: { contains: q.search, mode: 'insensitive' } }];
+  if (q.search) {
+    const matchingPoIds = await prisma.purchaseOrder.findMany({
+      where: { poNo: { contains: q.search, mode: 'insensitive' } },
+      select: { id: true },
+    });
+    where.OR = [
+      { grnNo: { contains: q.search, mode: 'insensitive' } },
+      { invoiceNo: { contains: q.search, mode: 'insensitive' } },
+      { poId: { in: matchingPoIds.map((po) => po.id) } },
+    ];
+  }
   const [items, total] = await Promise.all([
     prisma.grn.findMany({ where, orderBy: { createdAt: 'desc' }, skip: (q.page - 1) * q.pageSize, take: q.pageSize }),
     prisma.grn.count({ where }),
   ]);
-  const suppliers = new Map((await prisma.supplier.findMany({ where: { id: { in: items.map((g) => g.supplierId) } }, select: { id: true, name: true } })).map((s) => [s.id, s]));
-  return { items: items.map((g) => ({ ...g, supplier: suppliers.get(g.supplierId) ?? null })), total };
+  const [suppliers, purchaseOrders] = await Promise.all([
+    prisma.supplier.findMany({ where: { id: { in: items.map((g) => g.supplierId) } }, select: { id: true, name: true } }),
+    prisma.purchaseOrder.findMany({
+      where: { id: { in: [...new Set(items.flatMap((g) => (g.poId ? [g.poId] : [])))] } },
+      select: { id: true, poNo: true },
+    }),
+  ]);
+  const supplierById = new Map(suppliers.map((s) => [s.id, s]));
+  const poNoById = new Map(purchaseOrders.map((po) => [po.id, po.poNo]));
+  return {
+    items: items.map((g) => ({
+      ...g,
+      supplier: supplierById.get(g.supplierId) ?? null,
+      poNo: g.poId ? poNoById.get(g.poId) ?? null : null,
+    })),
+    total,
+  };
 }
 
 export async function getGrn(id: string) {
@@ -175,4 +213,47 @@ export async function getGrn(id: string) {
   ]);
   const pm = new Map(products.map((p) => [p.id, p]));
   return { ...g, supplier, lines: g.lines.map((l) => ({ ...l, product: pm.get(l.productId) ?? null })) };
+}
+
+export async function payGrn(actor: Actor, id: string, body: GrnPaymentInput) {
+  return withTx(
+    async (tx) => {
+      const existing = await tx.grn.findUnique({ where: { id } });
+      if (!existing) throw notFound('GRN');
+      const supplier = await lockSupplier(tx, existing.supplierId);
+      if (!supplier) throw notFound('Supplier');
+
+      const grn = await tx.grn.findUnique({ where: { id } });
+      if (!grn) throw notFound('GRN');
+      const outstanding = grn.total - grn.paidAmount - grn.returnedAmount;
+      const paymentTotal = body.payments.reduce((sum, payment) => sum + BigInt(payment.amount), 0n);
+      if (paymentTotal > outstanding) throw validation('Payment exceeds the GRN outstanding balance');
+
+      let balance = supplier.balance;
+      const recordedPayments = [];
+      for (const payment of body.payments) {
+        const result = await paySupplierTx(tx, actor, grn.supplierId, balance, {
+          amount: payment.amount,
+          method: payment.method,
+          sessionId: payment.method === 'cash' ? body.sessionId : undefined,
+          reference: grn.invoiceNo ?? grn.grnNo,
+          allocations: [{ grnId: grn.id, amount: payment.amount }],
+        });
+        balance = result.balance;
+        recordedPayments.push(result.payment);
+        await audit(tx, actor, {
+          action: 'supplier.payment',
+          entity: 'supplier_payment',
+          entityId: result.payment.id,
+          after: { supplierId: grn.supplierId, grnId: grn.id, amount: payment.amount, method: payment.method },
+        });
+      }
+
+      return {
+        grn: await tx.grn.findUniqueOrThrow({ where: { id } }),
+        payments: recordedPayments,
+      };
+    },
+    { timeout: 60_000 },
+  );
 }

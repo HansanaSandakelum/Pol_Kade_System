@@ -663,6 +663,7 @@ export interface Grn {
   grnNo: string;
   supplierId: ID;
   poId: ID | null;
+  poNo?: string | null;
   invoiceNo: string | null;
   invoiceDate: string | null;
   dueDate: string | null;
