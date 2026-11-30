@@ -5,6 +5,8 @@
  *   node installer/scripts/check-backend.mjs --database-url <url of an EMPTY database> [--reset] [--port 5052]
  *
  *   --reset   empty the database first and again at the end (only for a database whose name ends in "_test")
+ *   --node    the node.exe that runs the bundle (default: this Node) — e.g. installer/vendor/node/node.exe
+ *   --pg-bin  PostgreSQL bin folder for the backup check (pg_dump) — e.g. installer/vendor/pgsql/bin
  *
  * Steps, all from installer/staging/backend with the bundle's own libraries:
  *   1. Prisma downloads are blocked (dead mirror) and the bundled engines are named explicitly;
@@ -29,6 +31,8 @@ const arg = (name) => {
 const databaseUrl = arg('database-url');
 const reset = process.argv.includes('--reset');
 const port = Number(arg('port') ?? 5052);
+const nodeExe = arg('node') ? path.resolve(arg('node')) : process.execPath;
+const pgBin = arg('pg-bin') ? path.resolve(arg('pg-bin')) : null;
 if (!databaseUrl) {
   console.error('Usage: node installer/scripts/check-backend.mjs --database-url <url> [--reset] [--port 5052]');
   process.exit(2);
@@ -85,6 +89,7 @@ fs.writeFileSync(
     `LOG_DIR=${path.join(work, 'logs')}`,
     'LOG_LEVEL=info',
     'ENABLE_DOCS=false',
+    ...(pgBin ? [`PG_BIN_PATH=${pgBin}`] : []),
   ].join('\n') + '\n',
 );
 
@@ -101,7 +106,7 @@ async function emptyDatabase() {
 
 const node = (args, label) => {
   try {
-    return execFileSync(process.execPath, args, { cwd: bundle, env, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] });
+    return execFileSync(nodeExe, args, { cwd: bundle, env, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] });
   } catch (e) {
     fail(`${label} failed:\n${e.stdout ?? ''}${e.stderr ?? ''}`);
   }
@@ -110,6 +115,7 @@ const node = (args, label) => {
 let server;
 async function main() {
   console.log(`Bundle ${info.version} (${info.schemaVersion}) — database "${dbName}" — work folder ${work}`);
+  console.log(`Node ${execFileSync(nodeExe, ['-v'], { encoding: 'utf8' }).trim()} (${nodeExe})`);
 
   step('Database');
   if (reset) {
@@ -138,7 +144,7 @@ async function main() {
 
   step(`API from the bundle on http://127.0.0.1:${port}`);
   const log = [];
-  server = spawn(process.execPath, [path.join('dist', 'src', 'server.js')], { cwd: bundle, env, stdio: ['ignore', 'pipe', 'pipe'] });
+  server = spawn(nodeExe, [path.join('dist', 'src', 'server.js')], { cwd: bundle, env, stdio: ['ignore', 'pipe', 'pipe'] });
   server.stdout.on('data', (d) => log.push(String(d)));
   server.stderr.on('data', (d) => log.push(String(d)));
   const base = `http://127.0.0.1:${port}/api/v1`;
@@ -185,6 +191,14 @@ async function main() {
   const meta = await sharp(small).metadata();
   if (meta.width !== 400 || meta.format !== 'webp') fail(`sharp resize gave ${meta.width}px ${meta.format}`);
   ok('product photo resizing (sharp / libvips native library)');
+
+  if (pgBin) {
+    const b = await call('POST', '/backup', undefined, token);
+    if (b.status !== 201) fail(`backup: ${b.status} ${JSON.stringify(b.body)}`);
+    const file = path.join(work, 'backups', b.body.data.fileName);
+    if (!fs.existsSync(file) || fs.statSync(file).size < 1000) fail(`backup file missing or empty: ${file}`);
+    ok(`backup with ${path.join(pgBin, 'pg_dump.exe')} → ${b.body.data.fileName} (${(fs.statSync(file).size / 1024).toFixed(0)} KB)`);
+  }
 
   const logs = fs.existsSync(path.join(work, 'logs')) ? fs.readdirSync(path.join(work, 'logs')) : [];
   if (!logs.some((f) => f.endsWith('.log'))) fail('no log file was written');
