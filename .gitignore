@@ -55,3 +55,6 @@ $RECYCLE.BIN/
 
 # Windows shortcuts
 *.lnk
+# One-.exe installer: build output and downloaded runtimes (installer/README.md)
+installer/staging/
+installer/vendor/
