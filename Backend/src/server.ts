@@ -5,11 +5,15 @@ import { buildApp } from './app';
 import { logger } from './lib/logger';
 import { startJobs, stopJobs } from './jobs';
 import { databaseRole, prepareCloudDatabase } from './modules/cloud/database';
+import { BLOCKED_PORTS } from './modules/sync/client';
 
 async function main() {
   await prisma.$connect();
   // Keep shop and cloud databases apart (docs/SYNC.md).
   if (env.APP_MODE === 'cloud') {
+    if (BLOCKED_PORTS.has(env.PORT)) {
+      throw new Error(`PORT ${env.PORT} is blocked for web connections (Fetch "bad ports", e.g. 5060 = SIP) — the shop could never reach this cloud. Use another port, e.g. 5070.`);
+    }
     logger.info(await prepareCloudDatabase(prisma), 'cloud database ready');
   } else if ((await databaseRole(prisma)) === 'cloud') {
     throw new Error('DATABASE_URL points at the cloud database — a shop server must use its own database');

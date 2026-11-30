@@ -90,7 +90,8 @@ export function buildApp(opts: { mode?: "shop" | "cloud" } = {}) {
   );
   // Cloud pushes carry up to ~3.5 MB per batch (serverless hosts cap requests at 4.5 MB).
   app.use(express.json({ limit: mode === 'cloud' ? '4mb' : '1mb' }));
-  app.use(maintenanceGuard);
+  // Maintenance (a restore on the shop PC) belongs to the shop; the cloud server never pauses.
+  if (mode === 'shop') app.use(maintenanceGuard);
 
   const api = Router();
   api.use('/health', healthRouter);

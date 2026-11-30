@@ -7,6 +7,8 @@ import dayjs from 'dayjs';
 import {
   BarChart3,
   BookOpen,
+  Cloud,
+  CloudOff,
   Home,
   Landmark,
   LogOut,
@@ -33,7 +35,8 @@ import { useAuthStore } from '@renderer/stores/authStore';
 import { useConnectionStore } from '@renderer/stores/connectionStore';
 import { useUiStore } from '@renderer/stores/uiStore';
 import { creditApi } from '@renderer/api/customers';
-import { useSettingsData } from '@renderer/hooks/useAppData';
+import { useSettingsData, useSyncStatus } from '@renderer/hooks/useAppData';
+import { describeSync, type SyncTone } from '@renderer/lib/sync';
 
 interface NavDef {
   to: string;
@@ -139,6 +142,7 @@ export function Sidebar() {
             {collapsed ? <PanelLeftOpen className="h-4 w-4" /> : <PanelLeftClose className="h-4 w-4" />}
           </SideIcon>
         </div>
+        <CloudStatus collapsed={collapsed} canOpen={permissions.has('settings.manage')} onOpen={() => navigate('/setup?section=cloud')} />
         <DropdownMenu.Root>
           <DropdownMenu.Trigger asChild>
             <button
@@ -169,6 +173,41 @@ export function Sidebar() {
         </DropdownMenu.Root>
       </div>
     </aside>
+  );
+}
+
+const TONE_DOT: Record<SyncTone, string> = {
+  ok: 'bg-success',
+  busy: 'animate-pulse bg-accent',
+  warn: 'bg-warning',
+  bad: 'animate-pulse bg-danger',
+  off: 'bg-sidebar-muted',
+};
+
+/** Cloud sync state (only once this PC is connected to a cloud). Opens Setup → Cloud sync for admins. */
+function CloudStatus({ collapsed, canOpen, onOpen }: { collapsed: boolean; canOpen: boolean; onOpen: () => void }) {
+  const sync = useSyncStatus();
+  if (!sync.data?.paired) return null;
+  const d = describeSync(sync.data);
+  const Icon = d.tone === 'warn' || d.tone === 'bad' ? CloudOff : Cloud;
+  return (
+    <button
+      type="button"
+      onClick={() => canOpen && onOpen()}
+      title={`${d.label}\n${d.detail}`}
+      aria-label={`${d.label}. ${d.detail}`}
+      className={cn(
+        'flex w-full items-center gap-2 rounded-xl px-2 py-1.5 text-left text-[12px] text-sidebar-muted transition-colors',
+        canOpen ? 'hover:bg-sidebar-active hover:text-sidebar-text' : 'cursor-default',
+        collapsed && 'justify-center px-0',
+      )}
+    >
+      <span className="relative shrink-0">
+        <Icon className="h-4 w-4" />
+        <span className={cn('absolute -bottom-0.5 -right-0.5 h-2 w-2 rounded-full ring-2 ring-sidebar', TONE_DOT[d.tone])} />
+      </span>
+      {!collapsed && <span className="min-w-0 flex-1 truncate">{d.label}</span>}
+    </button>
   );
 }
 

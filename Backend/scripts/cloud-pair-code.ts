@@ -2,7 +2,7 @@
  * Cloud server: print a one-time pairing code for the shop PC (valid 30 minutes, or minutes given).
  *
  *   Mock cloud on this PC:  npm run cloud:pair-code [minutes]
- *   Real host:              npx tsx scripts/cloud-pair-code.ts [minutes]
+ *   Real host (in the Backend folder):  node dist/scripts/cloud-pair-code.js [minutes]
  *   Over HTTP:              POST /api/v1/cloud/pairing-codes  with  Authorization: Bearer <CLOUD_ADMIN_TOKEN>
  */
 import { env } from '../src/config/env';

@@ -1,6 +1,6 @@
 import { useEffect, useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
-import { Loader2, ServerCrash, Wrench } from 'lucide-react';
+import { CloudDownload, Loader2, ServerCrash, Wrench } from 'lucide-react';
 import { Button, Input, Label } from '@renderer/components/ui';
 import { useConnectionStore } from '@renderer/stores/connectionStore';
 import { useConfigStore } from '@renderer/stores/configStore';
@@ -16,6 +16,7 @@ export function ConnectionGate({ children }: { children: ReactNode }) {
   const { t } = useTranslation();
   useHealthPolling();
   const { status, everConnected, startedAt, maintenance, restartWaiting } = useConnectionStore();
+  const restore = useConnectionStore((s) => s.health?.restore);
   const [now, setNow] = useState(Date.now());
   const [showSettings, setShowSettings] = useState(false);
   useEffect(() => {
@@ -24,6 +25,25 @@ export function ConnectionGate({ children }: { children: ReactNode }) {
   }, []);
 
   if (maintenance) {
+    if (restore?.state === 'running') {
+      const pct = restore.rowsTotal ? Math.min(100, Math.round((restore.rowsDone / restore.rowsTotal) * 100)) : 0;
+      return (
+        <FullScreen icon={<CloudDownload className="h-10 w-10 text-accent-soft" />} title="Restoring this PC from the cloud" text="Please wait and keep this PC switched on. Selling is paused until it finishes.">
+          <div className="mx-auto w-80 text-left">
+            <div className="h-2 overflow-hidden rounded-full bg-sidebar-active">
+              <div className="h-full rounded-full bg-accent transition-[width] duration-500" style={{ width: `${pct}%` }} />
+            </div>
+            <p className="mt-3 flex justify-between text-[13px] text-sidebar-muted">
+              <span className="truncate">{restore.step}{restore.table ? ` · ${restore.table.replace(/_/g, ' ')}` : ''}</span>
+              <span className="tabular-nums">{pct}%</span>
+            </p>
+            <p className="mt-1 text-[12px] tabular-nums text-sidebar-muted">
+              {restore.rowsDone.toLocaleString()} of {restore.rowsTotal.toLocaleString()} records
+            </p>
+          </div>
+        </FullScreen>
+      );
+    }
     return (
       <FullScreen icon={<Wrench className="h-10 w-10 text-accent-soft" />} title={t('conn.maintenance')} text={t('conn.maintenanceHint')}>
         <Loader2 className="mx-auto h-6 w-6 animate-spin text-sidebar-muted" />

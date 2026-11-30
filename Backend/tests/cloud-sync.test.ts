@@ -12,6 +12,7 @@ import { SyncAgent } from '../src/jobs/sync.job';
 import { queueFullSnapshot, queueStatus, readBatch, syncedTables } from '../src/modules/sync/queue';
 import { schemaVersion } from '../src/modules/sync/schema';
 import { pushPending } from '../src/modules/sync/service';
+import { restoreJob } from '../src/modules/sync/restore';
 import { api, auth, createProduct, login, openSession, quickCredit, resetDb, sell } from './helpers';
 
 /**
@@ -357,5 +358,98 @@ describe.skipIf(!CLOUD_DB_URL)('cloud sync — shop → cloud (phase 2)', () => 
     await someBusiness();
     expect((await syncNow()).body.data.done).toBe(true);
     expect((await api().get('/api/v1/health')).body.data.warnings).not.toContain('SYNC_STALE');
+  });
+
+  // ── Phase 5: restore a new PC from the cloud ──
+
+  async function restore(token: string, code: string, replaceExisting?: boolean) {
+    const r = await api().post('/api/v1/sync/restore').set(auth(token)).send({ cloudUrl: base, code, replaceExisting });
+    if (r.status === 202) await restoreJob();
+    return r;
+  }
+
+  it('a new PC is restored from the cloud: same data, same logins, sync carries on', async () => {
+    await someBusiness();
+    // A parent category created AFTER its child (parent has the bigger id) — inserted in rounds.
+    const child = await prisma.category.create({ data: { name: 'Child first' } });
+    const parent = await prisma.category.create({ data: { name: 'Parent later' } });
+    await prisma.category.update({ where: { id: child.id }, data: { parentId: parent.id } });
+    await pair();
+    expect((await syncNow()).body.data.done).toBe(true);
+    const oldPc = await conn();
+    const cloudCopy = await fingerprint(cloud);
+
+    // The shop PC breaks: a new PC with a fresh install (its own starter data, no sales).
+    await resetDb();
+    const newAdmin = await login('admin');
+    expect(await prisma.sale.count()).toBe(0);
+
+    const { code } = await createPairingCode(cloud);
+    const r = await restore(newAdmin, code);
+    expect(r.status, JSON.stringify(r.body)).toBe(202);
+    expect(r.body.data.rowsTotal).toBeGreaterThan(20);
+
+    const health = (await api().get('/api/v1/health')).body.data;
+    expect(health.restore, health.restore.error).toMatchObject({ state: 'done', error: null, rowsDone: r.body.data.rowsTotal });
+    expect(health.restore.safetyBackup).toMatch(/.dump$/);
+    expect(health.maintenance).toBe(false);
+
+    // Every synced table equals the cloud copy; nothing was queued to send back except the restore's own log entry.
+    expect(await fingerprint(prisma)).toEqual({ ...cloudCopy, audit_logs: (await fingerprint(prisma)).audit_logs });
+    expect(await pending()).toBeLessThanOrEqual(1);
+    expect((await prisma.category.findUniqueOrThrow({ where: { id: child.id } })).parentId).toBe(parent.id);
+
+    // The usual users log in again (they came back from the cloud); the new PC is now the connected one.
+    const cashierAgain = await login('cashier');
+    expect((await api().get('/api/v1/sync/status').set(auth(cashierAgain))).body.data).toMatchObject({ paired: true });
+    await expect(callCloud(base, '/sync/ping', oldPc)).rejects.toMatchObject({ code: 'CLOUD_ERROR' }); // old PC's key revoked
+
+    // Sync carries on from the restored PC.
+    expect((await api().post('/api/v1/sync/now').set(auth(cashierAgain))).body.data.done).toBe(true);
+    await expectCloudEqualsShop();
+  });
+
+  it('a different shop cannot pair into a cloud that holds data — it must restore instead', async () => {
+    await someBusiness();
+    await pair();
+    expect((await syncNow()).body.data.done).toBe(true);
+
+    await resetDb(); // fresh install = new outlet ids
+    const newAdmin = await login('admin');
+    const { code } = await createPairingCode(cloud);
+    const mix = await api().post('/api/v1/sync/pair').set(auth(newAdmin)).send({ cloudUrl: base, code });
+    expect(mix.status).toBe(502);
+    expect(mix.body.error.message).toMatch(/Restore this PC from the cloud/);
+    // The refused attempt did not use up the code: it still works for the restore.
+    expect((await restore(newAdmin, code)).status).toBe(202);
+    expect((await api().get('/api/v1/health')).body.data.restore.state).toBe('done');
+  });
+
+  it('restore refuses or rolls back safely: existing sales, wrong code, cloud lost mid-way', async () => {
+    await someBusiness();
+    await pair();
+    expect((await syncNow()).body.data.done).toBe(true);
+    const before = { sales: await prisma.sale.count(), deviceId: (await conn()).deviceId };
+
+    // This PC has sales → must be confirmed (and the code is not used up).
+    const { code } = await createPairingCode(cloud);
+    const ask = await restore(admin, code);
+    expect(ask.status).toBe(409);
+    expect(ask.body.error.details).toMatchObject({ needsConfirm: true, sales: before.sales });
+    // Wrong code.
+    const wrong = await restore(admin, 'ZZZZ-9999', true);
+    expect(wrong.status).toBe(502);
+
+    // Confirmed, but the cloud disappears while downloading → everything rolls back.
+    const started = await api().post('/api/v1/sync/restore').set(auth(admin)).send({ cloudUrl: base, code, replaceExisting: true });
+    expect(started.status).toBe(202);
+    await stopCloud();
+    await restoreJob();
+    const h = (await api().get('/api/v1/health')).body.data;
+    expect(h.restore.state).toBe('failed');
+    expect(h.restore.error).toMatch(/nothing on this PC was changed/);
+    expect(h.maintenance).toBe(false);
+    expect(await prisma.sale.count()).toBe(before.sales);
+    expect((await conn()).deviceId).toBe(before.deviceId); // the new key was not kept
   });
 });

@@ -3,11 +3,12 @@
  * (switch off the shop's safety triggers, make foreign keys deferrable). Safe to run again.
  *
  *   Mock cloud on this PC:  npm run cloud:migrate          (reads .env.cloud)
- *   Real host:              npx tsx scripts/cloud-migrate.ts  (with the variables set by the host)
+ *   Real host (after npm ci && npm run build, in the Backend folder):  node dist/scripts/cloud-migrate.js
  *
  * Run it after every update of the cloud server — before updating the shop PC.
  */
 import { execSync } from 'node:child_process';
+import fs from 'node:fs';
 import path from 'node:path';
 import { env } from '../src/config/env';
 import { prisma } from '../src/db/prisma';
@@ -19,8 +20,11 @@ async function main() {
   if ((await databaseRole(prisma)) === 'shop') throw new Error('DATABASE_URL points at a database with shop data — the cloud needs its own, empty database');
   const db = new URL(env.DATABASE_URL).pathname.slice(1);
   console.log(`Applying migrations to the cloud database "${db}"…`);
-  execSync('npx prisma migrate deploy', {
-    cwd: path.resolve(__dirname, '..'),
+  // Run from the Backend folder (works from source with tsx and from dist/ after `npm run build`).
+  const prismaCli = path.resolve(process.cwd(), 'node_modules', 'prisma', 'build', 'index.js');
+  if (!fs.existsSync(prismaCli)) throw new Error('Prisma CLI not found — run this from the Backend folder after `npm ci` (prisma is a dev dependency)');
+  execSync(`"${process.execPath}" "${prismaCli}" migrate deploy`, {
+    cwd: process.cwd(),
     env: { ...process.env, DATABASE_URL: env.DATABASE_URL },
     stdio: 'inherit',
   });

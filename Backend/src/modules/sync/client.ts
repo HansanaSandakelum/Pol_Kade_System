@@ -15,7 +15,21 @@ export interface CloudCall {
   timeoutMs?: number;
 }
 
-/** https only — except this PC or a local test server. */
+/**
+ * Ports that web clients (browsers, Node's fetch) refuse to connect to — the Fetch standard's "bad ports"
+ * (e.g. 5060/5061 are SIP). A cloud server must not use them.
+ */
+export const BLOCKED_PORTS = new Set([
+  1, 7, 9, 11, 13, 15, 17, 19, 20, 21, 22, 23, 25, 37, 42, 43, 53, 69, 77, 79, 87, 95, 101, 102, 103, 104, 109, 110, 111, 113, 115, 117,
+  119, 123, 135, 137, 139, 143, 161, 179, 389, 427, 465, 512, 513, 514, 515, 526, 530, 531, 532, 540, 548, 554, 556, 563, 587, 601,
+  636, 989, 990, 993, 995, 1719, 1720, 1723, 2049, 3659, 4045, 4190, 5060, 5061, 6000, 6566, 6665, 6666, 6667, 6668, 6669, 6679, 6697,
+  10080,
+]);
+
+/**
+ * https only — except this PC (a local test server). "localhost" becomes 127.0.0.1: on some Windows PCs
+ * "localhost" resolves only to IPv6 (::1) while the server listens on IPv4.
+ */
 export function normalizeCloudUrl(input: string): string {
   let u: URL;
   try {
@@ -25,8 +39,12 @@ export function normalizeCloudUrl(input: string): string {
   }
   const local = u.hostname === 'localhost' || u.hostname === '127.0.0.1';
   if (u.protocol !== 'https:' && !(u.protocol === 'http:' && local)) {
-    throw new AppError('VALIDATION_ERROR', 'The cloud address must start with https:// (http:// only for localhost)');
+    throw new AppError('VALIDATION_ERROR', 'The cloud address must start with https:// (http:// only for this PC: 127.0.0.1)');
   }
+  if (u.port && BLOCKED_PORTS.has(Number(u.port))) {
+    throw new AppError('VALIDATION_ERROR', `Port ${u.port} is blocked for web connections — the cloud server must use another port (e.g. 5070)`);
+  }
+  if (u.hostname === 'localhost') u.hostname = '127.0.0.1';
   return `${u.protocol}//${u.host}${u.pathname.replace(/\/+$/, '')}`;
 }
 
@@ -46,8 +64,11 @@ export async function callCloud<T>(cloudUrl: string, path: string, opts: CloudCa
       signal: AbortSignal.timeout(opts.timeoutMs ?? 30_000),
     });
   } catch (err) {
-    const e = err as { name?: string; message?: string; cause?: { code?: string } };
-    const why = e.name === 'TimeoutError' ? 'timed out' : (e.cause?.code ?? e.message ?? 'network error');
+    const e = err as { name?: string; message?: string; cause?: { code?: string; message?: string } };
+    if (e.cause?.message === 'bad port') {
+      throw new AppError('CLOUD_ERROR', 'The cloud address uses a port that web connections may not use — change the cloud server port (e.g. 5070)', { cloudUrl });
+    }
+    const why = e.name === 'TimeoutError' ? 'timed out' : (e.cause?.code ?? e.cause?.message ?? e.message ?? 'network error');
     throw new AppError('CLOUD_UNREACHABLE', `Cannot reach the cloud (${why}) — no internet, or the cloud server is down`, { cloudUrl });
   }
   const text = await res.text();

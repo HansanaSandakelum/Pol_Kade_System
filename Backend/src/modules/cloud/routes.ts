@@ -5,6 +5,8 @@
  *   POST /api/v1/sync/pair             code         → device id + device key (shown once)
  *   GET  /api/v1/sync/ping             device key   → connection / key check
  *   POST /api/v1/sync/push             device key   → apply one batch of shop changes
+ *   GET  /api/v1/sync/manifest         device key   → restore: tables (insert order) + row counts
+ *   GET  /api/v1/sync/export           device key   → restore: one page of a table
  */
 import crypto from 'node:crypto';
 import { Router, type Request } from 'express';
@@ -14,7 +16,7 @@ import { route } from '../../lib/http';
 import { z } from '../../lib/zod';
 import { schemaVersion } from '../sync/schema';
 import { cloudDb } from './db';
-import { authenticateDevice, createPairingCode, pairDevice, pushBatch } from './service';
+import { authenticateDevice, createPairingCode, exportPage, pairDevice, pushBatch, restoreManifest } from './service';
 
 export const cloudSyncRouter = Router();
 export const cloudAdminRouter = Router();
@@ -70,7 +72,14 @@ route(cloudSyncRouter, '/sync', {
   tags,
   auth: false,
   status: 201,
-  body: z.object({ code: z.string().min(4).max(20), name: z.string().min(1).max(150) }),
+  body: z.object({
+    code: z.string().min(4).max(20),
+    name: z.string().min(1).max(150),
+    /** the shop's outlets: a cloud holding another shop's data refuses to pair */
+    outletIds: z.array(z.string().uuid()).max(100).optional(),
+    /** pairing to restore this PC from the cloud (its own data will be replaced) */
+    restore: z.boolean().optional(),
+  }),
   handler: async ({ body, req }) => {
     const ip = req.ip ?? 'unknown';
     assertNotLocked(ip);
@@ -103,4 +112,37 @@ route(cloudSyncRouter, '/sync', {
   auth: false,
   body: z.object({ schemaVersion: z.string().min(1).max(200), ops: z.array(Op).max(5000) }),
   handler: async ({ body, req }) => pushBatch(cloudDb(), await device(req), body),
+});
+
+route(cloudSyncRouter, '/sync', {
+  method: 'get',
+  path: '/manifest',
+  summary: 'Restore: synced tables in insert order with row counts',
+  tags,
+  auth: false,
+  handler: async ({ req }) => {
+    await device(req);
+    return restoreManifest(cloudDb());
+  },
+});
+
+route(cloudSyncRouter, '/sync', {
+  method: 'get',
+  path: '/export',
+  summary: 'Restore: one page of a table in key order (after = JSON key of the last row of the previous page)',
+  tags,
+  auth: false,
+  query: z.object({ table: z.string().regex(IDENT), after: z.string().max(2000).optional(), limit: z.coerce.number().int().min(1).max(5000).default(1000) }),
+  handler: async ({ req, query }) => {
+    await device(req);
+    let after: Record<string, string | number | boolean | null> | null = null;
+    if (query.after) {
+      try {
+        after = Key.parse(JSON.parse(query.after));
+      } catch {
+        throw new AppError('VALIDATION_ERROR', '"after" must be a JSON key object');
+      }
+    }
+    return exportPage(cloudDb(), query.table, after, query.limit);
+  },
 });

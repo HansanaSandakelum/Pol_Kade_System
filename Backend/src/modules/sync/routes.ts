@@ -6,6 +6,7 @@ import { queueStatus } from './queue';
 import { isSyncStale } from './stale';
 import { syncAgent } from '../../jobs/sync.job';
 import { pairWithCloud, unpair } from './service';
+import { startRestore } from './restore';
 
 export const syncRouter = Router();
 const base = '/sync';
@@ -44,4 +45,15 @@ route(syncRouter, base, {
   summary: 'Send everything waiting to the cloud now',
   tags,
   handler: () => syncAgent.syncNow(),
+});
+
+route(syncRouter, base, {
+  method: 'post',
+  path: '/restore',
+  summary: 'Restore this PC from the cloud (replaces ALL data on this PC). Progress: GET /health → restore',
+  tags,
+  permission: 'backup.manage',
+  status: 202,
+  body: z.object({ cloudUrl: z.string().min(8).max(300), code: z.string().min(4).max(20), replaceExisting: z.boolean().optional() }),
+  handler: ({ body, actor }) => startRestore(actor, body),
 });

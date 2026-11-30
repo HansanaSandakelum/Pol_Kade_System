@@ -4,6 +4,7 @@ import { env } from '../../config/env';
 import { route } from '../../lib/http';
 import { getMaintenance } from '../../middleware/maintenance';
 import { isSyncStale } from '../sync/stale';
+import { restoreProgress } from '../sync/restore';
 
 export const healthRouter = Router();
 
@@ -45,6 +46,8 @@ route(healthRouter, '/health', {
       maintenanceReason: m.reason,
       lastBackupAt,
       sync,
+      // Restore from the cloud: progress while running (the app shows it on the maintenance screen).
+      restore: env.APP_MODE === 'shop' && restoreProgress().state !== 'idle' ? restoreProgress() : null,
       warnings,
     };
   },

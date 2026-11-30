@@ -1,17 +1,21 @@
 import { useEffect, useState, type ReactNode } from 'react';
+import { useSearchParams } from 'react-router-dom';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { ArrowDown, ArrowUp, Database, Download, HardDrive, Plus, Printer, RotateCcw, Upload } from 'lucide-react';
+import { AlertTriangle, ArrowDown, ArrowUp, CloudDownload, CloudOff, CloudUpload, Database, Download, HardDrive, Plus, Printer, RefreshCw, RotateCcw, Upload } from 'lucide-react';
 import { Page } from '@renderer/components/layout/AppShell';
-import { Badge, Button, Card, Checkbox, ConfirmDialog, DataTable, Field, Input, Modal, MoneyInput, NumberInput, PageHeader, SegmentedControl, Select, Spinner, StatusPill, Switch, Textarea, type ColumnDef } from '@renderer/components/ui';
+import { Badge, Button, Card, Checkbox, ConfirmDialog, DataTable, Field, Input, KpiStat, Modal, MoneyInput, NumberInput, PageHeader, SegmentedControl, Select, Spinner, StatusPill, Switch, Textarea, type ColumnDef } from '@renderer/components/ui';
 import { authApi } from '@renderer/api/auth';
 import { backupApi, settingsApi, usersApi } from '@renderer/api/backoffice';
 import { outletsApi, registersApi } from '@renderer/api/catalog';
-import { errorMessage, getBackendUrl, setBaseUrl } from '@renderer/api/client';
+import { ApiError, errorMessage, getBackendUrl, setBaseUrl } from '@renderer/api/client';
+import { useConnectionStore } from '@renderer/stores/connectionStore';
 import { useConfigStore } from '@renderer/stores/configStore';
 import { useUiStore, type Theme } from '@renderer/stores/uiStore';
 import { useCan } from '@renderer/stores/authStore';
 import { toast } from '@renderer/stores/toastStore';
-import { useSettingsData } from '@renderer/hooks/useAppData';
+import { useSettingsData, useSyncStatus } from '@renderer/hooks/useAppData';
+import { syncApi } from '@renderer/api/sync';
+import { describeSync, type SyncTone } from '@renderer/lib/sync';
 import { cn } from '@renderer/lib/cn';
 import { formatMoney } from '@renderer/lib/money';
 import { fmtDateTime, fromNow } from '@renderer/lib/format';
@@ -22,7 +26,7 @@ import { printReceiptHtml, openDrawer, saveFile } from '../receipts/print';
 import i18n from '@renderer/i18n';
 import { DEFAULT_CONFIG, type PrinterInfo } from '@shared/types/ipc';
 
-type Section = 'shop' | 'users' | 'tax' | 'payments' | 'receipt' | 'hardware' | 'credit' | 'stock' | 'backup' | 'connection' | 'language' | 'outlets' | 'about';
+type Section = 'shop' | 'users' | 'tax' | 'payments' | 'receipt' | 'hardware' | 'credit' | 'stock' | 'backup' | 'cloud' | 'connection' | 'language' | 'outlets' | 'about';
 
 export function SetupPage() {
   const canSettings = useCan('settings.manage');
@@ -38,13 +42,22 @@ export function SetupPage() {
     { key: 'credit', label: 'Credit & loyalty', show: canSettings },
     { key: 'stock', label: 'Stock, discounts & security', show: canSettings },
     { key: 'backup', label: 'Backup & restore', show: canBackup },
+    { key: 'cloud', label: 'Cloud sync', show: canSettings },
     { key: 'connection', label: 'Connection', show: true },
     { key: 'language', label: 'Appearance & language', show: true },
     { key: 'outlets', label: 'Outlets & registers', show: canSettings },
     { key: 'about', label: 'About', show: true },
   ];
   const visible = sections.filter((s) => s.show);
-  const [sec, setSec] = useState<Section>(visible[0].key);
+  // /setup?section=cloud opens a section directly (e.g. from the sidebar cloud indicator).
+  const [params] = useSearchParams();
+  const wanted = params.get('section') as Section | null;
+  const pick = (k: Section | null) => (k && visible.some((v) => v.key === k) ? k : visible[0].key);
+  const [sec, setSec] = useState<Section>(() => pick(wanted));
+  useEffect(() => {
+    if (wanted) setSec(pick(wanted));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [wanted]);
   return (
     <Page>
       <PageHeader title="Setup" />
@@ -66,6 +79,7 @@ export function SetupPage() {
           {sec === 'credit' && <CreditSection />}
           {sec === 'stock' && <StockSection />}
           {sec === 'backup' && <BackupSection />}
+          {sec === 'cloud' && <CloudSyncSection />}
           {sec === 'connection' && <ConnectionSection />}
           {sec === 'language' && <LanguageSection />}
           {sec === 'outlets' && <OutletsSection />}
@@ -436,6 +450,215 @@ function BackupSection() {
         confirmLabel="Restore now"
         loading={doRestore.isPending}
         onConfirm={() => doRestore.mutate()}
+      />
+    </div>
+  );
+}
+
+const TONE_BANNER: Record<SyncTone, string> = {
+  ok: 'bg-success-tint',
+  busy: 'bg-accent-tint',
+  warn: 'bg-warning-tint',
+  bad: 'bg-danger-tint',
+  off: 'bg-card',
+};
+
+/** Connect this PC to the cloud copy, see its state, sync now, disconnect (backend docs/SYNC.md). */
+function CloudSyncSection() {
+  const qc = useQueryClient();
+  const status = useSyncStatus();
+  const { draft, set, save } = useSettingsForm();
+  const [url, setUrl] = useState('');
+  const [code, setCode] = useState('');
+  const [confirmOff, setConfirmOff] = useState(false);
+  const canRestore = useCan('backup.manage');
+  const [rUrl, setRUrl] = useState('');
+  const [rCode, setRCode] = useState('');
+  const [confirmRestore, setConfirmRestore] = useState(false);
+  const [confirmReplace, setConfirmReplace] = useState<{ sales: number } | null>(null);
+  const restore = useMutation({
+    mutationFn: (replaceExisting: boolean) => syncApi.restore(rUrl.trim(), rCode.trim(), replaceExisting),
+    onSuccess: (r) => {
+      setConfirmRestore(false);
+      setConfirmReplace(null);
+      useConnectionStore.getState().setRestoreWatch(true); // the maintenance screen shows the progress
+      toast.info('Restore started', `${r.rowsTotal.toLocaleString()} records are being downloaded.`);
+    },
+    onError: (e) => {
+      setConfirmRestore(false);
+      const d = e instanceof ApiError ? (e.details as { needsConfirm?: boolean; sales?: number } | undefined) : undefined;
+      if (e instanceof ApiError && e.code === 'CONFLICT' && d?.needsConfirm) setConfirmReplace({ sales: d.sales ?? 0 });
+      else {
+        setConfirmReplace(null);
+        toast.error('Restore not started', errorMessage(e));
+      }
+    },
+  });
+  const refresh = () => void qc.invalidateQueries({ queryKey: ['sync'] });
+
+  const pair = useMutation({
+    mutationFn: () => syncApi.pair(url.trim(), code.trim()),
+    onSuccess: (r) => {
+      toast.success('Connected to the cloud', `${r.queued.toLocaleString()} records are being uploaded now.`);
+      setCode('');
+      refresh();
+    },
+    onError: (e) => toast.error('Not connected', errorMessage(e)),
+  });
+  const now = useMutation({
+    mutationFn: syncApi.now,
+    onSuccess: (r) => {
+      if (r.done) toast.success('All data is in the cloud', r.pushedOps ? `${r.pushedOps.toLocaleString()} changes sent.` : 'Nothing new to send.');
+      else toast.info('Still uploading', `${r.remaining.toLocaleString()} changes left — it continues in the background.`);
+      refresh();
+    },
+    onError: (e) => {
+      toast.warning('Sync did not finish', errorMessage(e));
+      refresh();
+    },
+  });
+  const unpair = useMutation({
+    mutationFn: syncApi.unpair,
+    onSuccess: () => {
+      toast.success('Disconnected from the cloud');
+      setConfirmOff(false);
+      refresh();
+    },
+    onError: (e) => toast.error('Not disconnected', errorMessage(e)),
+  });
+
+  if (status.isLoading) return <Spinner />;
+  const s = status.data;
+  const d = describeSync(s);
+
+  return (
+    <div className="space-y-5">
+      {s?.paired ? (
+        <Card
+          title="Cloud sync"
+          subtitle={`Connected to ${s.cloudUrl}`}
+          actions={
+            <>
+              <Button variant="secondary" size="sm" icon={<CloudOff className="h-4 w-4" />} onClick={() => setConfirmOff(true)}>
+                Disconnect
+              </Button>
+              <Button size="sm" icon={<RefreshCw className="h-4 w-4" />} loading={now.isPending} onClick={() => now.mutate()}>
+                Sync now
+              </Button>
+            </>
+          }
+        >
+          <div className={cn('mb-4 flex items-start gap-3 rounded-card px-4 py-3 text-sm', TONE_BANNER[d.tone])}>
+            {d.tone === 'warn' || d.tone === 'bad' ? <AlertTriangle className="mt-0.5 h-5 w-5 shrink-0 text-warning" /> : <CloudUpload className="mt-0.5 h-5 w-5 shrink-0 text-success" />}
+            <div className="min-w-0">
+              <p className="font-medium text-ink">{d.label}</p>
+              <p className="text-muted">{d.detail}</p>
+            </div>
+          </div>
+          <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
+            <KpiStat label="Last synced" value={s.lastSuccessAt ? fromNow(s.lastSuccessAt) : 'Not yet'} delta={s.lastSuccessAt ? fmtDateTime(s.lastSuccessAt) : undefined} />
+            <KpiStat label="Changes waiting" value={s.pending.toLocaleString()} />
+            <KpiStat label="Sent in total" value={s.pushedTotal.toLocaleString()} />
+            <KpiStat
+              label="Next automatic sync"
+              value={s.agent.nextRunAt ? fromNow(s.agent.nextRunAt) : '—'}
+              delta={s.agent.consecutiveFailures > 0 ? `${s.agent.consecutiveFailures} failed ${s.agent.consecutiveFailures === 1 ? 'try' : 'tries'} — retrying` : undefined}
+            />
+          </div>
+          {s.lastError && <p className="mt-3 text-xs text-muted">Last error: {s.lastError}</p>}
+        </Card>
+      ) : (
+        <Card title="Connect to the cloud" subtitle="Keep a copy of all data on a cloud server — a backup that is always up to date.">
+          <ul className="mb-4 list-disc space-y-1 pl-5 text-sm text-muted">
+            <li>The shop keeps working with or without internet. Nothing changes at the till.</li>
+            <li>New sales, payments and stock changes are sent every few minutes when there is internet, and right after the register is closed.</li>
+            <li>Data only goes from this PC to the cloud — the cloud never changes anything here.</li>
+          </ul>
+          <div className="grid grid-cols-[1fr_200px] gap-4">
+            <Field label="Cloud address" hint="Your cloud server, e.g. https://sync.yourshop.lk — the test server on this PC is http://127.0.0.1:5070">
+              <Input value={url} onChange={(e) => setUrl(e.target.value)} placeholder="https://…" />
+            </Field>
+            <Field label="Pairing code" hint="One-time, valid 30 minutes">
+              <Input value={code} onChange={(e) => setCode(e.target.value.toUpperCase())} placeholder="ABCD-2345" className="font-mono tracking-wider" />
+            </Field>
+          </div>
+          <div className="mt-4 flex items-center gap-3">
+            <Button icon={<CloudUpload className="h-4 w-4" />} loading={pair.isPending} disabled={!url.trim() || code.trim().length < 4} onClick={() => pair.mutate()}>
+              Connect
+            </Button>
+            <p className="text-xs text-muted">
+              Get a code on the cloud server: <span className="font-mono">npm run cloud:pair-code</span>
+            </p>
+          </div>
+        </Card>
+      )}
+
+      {!s?.paired && canRestore && (
+        <Card title="Restore this PC from the cloud" subtitle="For a new or repaired PC: download the shop's data from the cloud and continue selling here.">
+          <ul className="mb-4 list-disc space-y-1 pl-5 text-sm text-muted">
+            <li>
+              <b className="text-ink">Replaces all data on this PC</b> with the cloud copy. A safety backup of this PC is made first.
+            </li>
+            <li>Users and passwords come from the cloud — everyone logs in again with their usual accounts.</li>
+            <li>The old PC is disconnected from the cloud. Product photos are not in the cloud; add them again if needed.</li>
+          </ul>
+          <div className="grid grid-cols-[1fr_200px] gap-4">
+            <Field label="Cloud address">
+              <Input value={rUrl} onChange={(e) => setRUrl(e.target.value)} placeholder="https://…" />
+            </Field>
+            <Field label="Pairing code" hint="A new one-time code">
+              <Input value={rCode} onChange={(e) => setRCode(e.target.value.toUpperCase())} placeholder="ABCD-2345" className="font-mono tracking-wider" />
+            </Field>
+          </div>
+          <div className="mt-4">
+            <Button variant="danger" icon={<CloudDownload className="h-4 w-4" />} disabled={!rUrl.trim() || rCode.trim().length < 4} onClick={() => setConfirmRestore(true)}>
+              Restore from the cloud…
+            </Button>
+          </div>
+        </Card>
+      )}
+
+      {s?.paired && draft && (
+        <Section title="Automatic sync" onSave={() => save.mutate(['sync'])} saving={save.isPending}>
+          <Field label="Sync every (minutes)" hint="1–60. Without internet the PC waits a little longer between tries and catches up when the connection is back." className="max-w-xs">
+            <NumberInput value={draft.sync?.intervalMinutes ?? 2} min={1} onChange={(v) => set('sync', { intervalMinutes: Math.min(60, Math.max(1, v ?? 2)) })} />
+          </Field>
+          <p className="flex items-center gap-2 text-xs text-muted">
+            <HardDrive className="h-4 w-4" /> The cloud copy adds to the USB backup — keep both.
+          </p>
+        </Section>
+      )}
+
+      <ConfirmDialog
+        open={confirmOff}
+        onClose={() => setConfirmOff(false)}
+        title="Disconnect from the cloud?"
+        message="This PC stops sending data. What is already in the cloud stays there. To connect again you need a new pairing code, and a full copy is uploaded again."
+        danger
+        confirmLabel="Disconnect"
+        loading={unpair.isPending}
+        onConfirm={() => unpair.mutate()}
+      />
+      <ConfirmDialog
+        open={confirmRestore}
+        onClose={() => setConfirmRestore(false)}
+        title="Replace all data on this PC with the cloud copy?"
+        message="Selling stops for a few minutes while the data is downloaded. A safety backup of this PC is made first. Type a reason to confirm."
+        danger
+        requireReason
+        confirmLabel="Restore now"
+        loading={restore.isPending}
+        onConfirm={() => restore.mutate(false)}
+      />
+      <ConfirmDialog
+        open={!!confirmReplace}
+        onClose={() => setConfirmReplace(null)}
+        title={`This PC already has ${confirmReplace?.sales.toLocaleString() ?? ''} sales`}
+        message="They will be replaced by the cloud copy. Anything that was never sent to the cloud is lost (it stays only in the safety backup). Continue only if this PC's data is not needed."
+        danger
+        confirmLabel="Replace this PC's data"
+        loading={restore.isPending}
+        onConfirm={() => restore.mutate(true)}
       />
     </div>
   );

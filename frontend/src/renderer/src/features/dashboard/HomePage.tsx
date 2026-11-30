@@ -26,6 +26,11 @@ const WARNING_TEXT: Record<string, { title: string; text: string; action?: { lab
     text: 'If this PC fails, sales since the last backup are lost. Make a backup now.',
     action: { label: 'Back up now', to: '/setup' },
   },
+  SYNC_STALE: {
+    title: 'Nothing reached the cloud for over 24 hours',
+    text: 'Sales are safe on this PC, but the cloud copy is behind. Check the internet connection, then press Sync now.',
+    action: { label: 'Open cloud sync', to: '/setup?section=cloud' },
+  },
 };
 
 /** Health warnings from the server (e.g. backup is stale), explained in plain words. */

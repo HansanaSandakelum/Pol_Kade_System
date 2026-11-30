@@ -33,9 +33,10 @@ export async function pairWithCloud(actor: Actor, body: { cloudUrl: string; code
   const cloudUrl = normalizeCloudUrl(body.cloudUrl);
   if ((await databaseRole(prisma)) === 'cloud') throw new AppError('VALIDATION_ERROR', 'This database is a cloud database — a shop cannot pair with it');
   const settings = await getSettings();
+  const outletIds = (await prisma.outlet.findMany({ select: { id: true } })).map((o) => o.id);
   const r = await callCloud<{ deviceId: string; deviceKey: string; schemaVersion: string }>(cloudUrl, '/sync/pair', {
     method: 'POST',
-    body: { code: body.code, name: settings.shop.name || 'Shop' },
+    body: { code: body.code, name: settings.shop.name || 'Shop', outletIds },
   });
   return prisma.$transaction(
     async (tx) => {
