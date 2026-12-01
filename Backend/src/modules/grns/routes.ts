@@ -24,7 +24,12 @@ route(grnsRouter, base, {
     discount: zCentsNonNeg.optional(),
     paidAmount: zCentsNonNeg.optional(),
     paymentMethod: z.enum(['cash', 'card', 'bank', 'qr']).optional(),
-    payments: z.array(z.object({ amount: zCentsPos, method: z.enum(['cash', 'card', 'cheque', 'qr']) })).max(4).optional(),
+    payments: z.array(z.object({
+      amount: zCentsPos,
+      method: z.enum(['cash', 'card', 'cheque', 'bank', 'qr']),
+      reference: z.string().trim().max(100).optional(),
+      note: z.string().trim().max(500).optional(),
+    })).max(4).optional(),
     sessionId: zId.optional(),
     lines: z
       .array(
@@ -53,7 +58,12 @@ route(grnsRouter, base, {
   status: 201,
   params: z.object({ id: zId }),
   body: z.object({
-    payments: z.array(z.object({ amount: zCentsPos, method: z.enum(['cash', 'card', 'cheque', 'qr']) })).min(1).max(4),
+    payments: z.array(z.object({
+      amount: zCentsPos,
+      method: z.enum(['cash', 'card', 'cheque', 'bank']),
+      reference: z.string().trim().max(100).optional(),
+      note: z.string().trim().max(500).optional(),
+    })).min(1).max(4),
     sessionId: zId.optional(),
   }),
   handler: ({ params, body, actor }) => svc.payGrn(actor, params.id, body),
