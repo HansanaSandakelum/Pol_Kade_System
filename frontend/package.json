@@ -1,7 +1,7 @@
 {
   "name": "grocerease-pos",
   "productName": "GrocerEase POS",
-  "version": "1.0.1",
+  "version": "1.0.2",
   "description": "GrocerEase POS — desktop checkout and back office for a grocery shop (Windows, offline)",
   "main": "./out/main/index.js",
   "author": "GrocerEase",
