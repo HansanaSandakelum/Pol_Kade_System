@@ -1,9 +1,10 @@
 import { useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { FileDown, HandCoins, PackageCheck, Plus, Search, Sparkles, Trash2, Undo2 } from 'lucide-react';
+import { Banknote, CreditCard, FileDown, FileText, HandCoins, Landmark, PackageCheck, Plus, Printer, Search, Sparkles, Trash2, Undo2, type LucideIcon } from 'lucide-react';
 import { Page } from '@renderer/components/layout/AppShell';
 import {
   Button,
+  Checkbox,
   DataTable,
   Drawer,
   Field,
@@ -29,6 +30,7 @@ import { useServerList } from '@renderer/hooks/useList';
 import { useCurrentSession, useSettingsData } from '@renderer/hooks/useAppData';
 import { formatMoney, lineAmount } from '@renderer/lib/money';
 import { fmtDate, fmtDateTime, fmtDay, fmtQty } from '@renderer/lib/format';
+import { cn } from '@renderer/lib/cn';
 import { toast } from '@renderer/stores/toastStore';
 import type { Grn, PurchaseOrder, Supplier } from '@renderer/types/api';
 import { tableDocHtml } from '../receipts/templates';
@@ -470,9 +472,10 @@ function GrnDialog({ po, onClose }: { po: PurchaseOrder | null; onClose: () => v
   const [invoiceNo, setInvoiceNo] = useState('');
   const [invoiceDate, setInvoiceDate] = useState('');
   const [discount, setDiscount] = useState<number | null>(0);
-  const [cashPaid, setCashPaid] = useState<number | null>(0);
-  const [cardPaid, setCardPaid] = useState<number | null>(0);
-  const [chequePaid, setChequePaid] = useState<number | null>(0);
+  const [paymentDrafts, setPaymentDrafts] = useState<GrnTenderDraft[]>([]);
+  const [paymentStepInitialized, setPaymentStepInitialized] = useState(false);
+  const [printPaymentReceipt, setPrintPaymentReceipt] = useState(true);
+  const [showPaymentErrors, setShowPaymentErrors] = useState(false);
   const [step, setStep] = useState<'details' | 'payment'>('details');
   const [lines, setLines] = useState<GrnLine[] | null>(po ? null : []);
   const [key] = useState(() => crypto.randomUUID());
@@ -487,14 +490,18 @@ function GrnDialog({ po, onClose }: { po: PurchaseOrder | null; onClose: () => v
   const receivedLines = ls.filter((l) => (l.qty ?? 0) + (l.free ?? 0) > 0);
   const subtotal = ls.reduce((a, l) => a + lineAmount(l.cost ?? 0, l.qty ?? 0), 0);
   const total = subtotal - (discount ?? 0);
-  const paidTotal = (cashPaid ?? 0) + (cardPaid ?? 0) + (chequePaid ?? 0);
-  const payments = [
-    ...(cashPaid && cashPaid > 0 ? [{ amount: cashPaid, method: 'cash' as const }] : []),
-    ...(cardPaid && cardPaid > 0 ? [{ amount: cardPaid, method: 'card' as const }] : []),
-    ...(chequePaid && chequePaid > 0 ? [{ amount: chequePaid, method: 'cheque' as const }] : []),
-  ];
-  const invalidPayment = [cashPaid, cardPaid, chequePaid].some((amount) => amount != null && amount < 0) || paidTotal > total;
+  const paidTotal = paymentDrafts.reduce((sum, tender) => sum + (tender.amount ?? 0), 0);
+  const payments = paymentDrafts.map(grnTenderPayload);
+  const hasCashPayment = paymentDrafts.some((tender) => tender.method === 'cash' && (tender.amount ?? 0) > 0);
+  const paymentError = grnTenderFormError(paymentDrafts, paidTotal, total, true);
   const upd = (id: string, patch: Partial<GrnLine>) => setLines((x) => (x ?? []).map((l) => (l.productId === id ? { ...l, ...patch } : l)));
+  const nextToPayment = () => {
+    if (!paymentStepInitialized) {
+      setPaymentDrafts([newGrnTender('cash', total > 0 ? total : null)]);
+      setPaymentStepInitialized(true);
+    }
+    setStep('payment');
+  };
   const m = useMutation({
     mutationFn: () =>
       purchasesApi.createGrn(
@@ -504,14 +511,26 @@ function GrnDialog({ po, onClose }: { po: PurchaseOrder | null; onClose: () => v
           invoiceNo: invoiceNo || undefined,
           invoiceDate: invoiceDate || undefined,
           discount: discount ?? 0,
-          payments,
-          sessionId: cashPaid && cashPaid > 0 ? session.data?.id : undefined,
+          payments: payments.length ? payments : undefined,
+          sessionId: hasCashPayment ? session.data?.id : undefined,
           lines: receivedLines.map((l) => ({ productId: l.productId, qty: l.qty ?? 0, freeQty: l.free ?? 0, unitCost: l.cost ?? 0, batchNo: l.batchNo || undefined, expiryDate: l.expiry || undefined, newSellingPrice: l.newPrice ?? undefined })),
         },
         key,
       ),
     onSuccess: (g: Grn) => {
       toast.success('Goods received', `${g.grnNo} · ${formatMoney(g.total)}`);
+      if (printPaymentReceipt && paidTotal > 0) {
+        const html = tableDocHtml(
+          `Supplier payment — ${g.grnNo}`,
+          `Supplier: ${suppliers.data?.items.find((supplier) => supplier.id === supplierId)?.name ?? ''}`,
+          ['Payment method', 'Reference', 'Amount'],
+          [
+            ...paymentDrafts.map((tender) => [grnTenderLabel(tender), grnTenderPayload(tender).reference ?? '', formatMoney(tender.amount ?? 0)]),
+            ['', 'Total', formatMoney(paidTotal)],
+          ],
+        );
+        void printDocument(html);
+      }
       void qc.invalidateQueries({ queryKey: ['grns'] });
       void qc.invalidateQueries({ queryKey: ['pos'] });
       void useProductIndex.getState().refresh(true);
@@ -519,6 +538,13 @@ function GrnDialog({ po, onClose }: { po: PurchaseOrder | null; onClose: () => v
     },
     onError: (e) => toast.error('GRN not saved', errorMessage(e)),
   });
+  const saveGrn = () => {
+    if (paymentError) {
+      setShowPaymentErrors(true);
+      return toast.warning('Check the payment', paymentError);
+    }
+    m.mutate();
+  };
   return (
     <Modal
       open
@@ -537,7 +563,7 @@ function GrnDialog({ po, onClose }: { po: PurchaseOrder | null; onClose: () => v
             {step === 'payment' && <> · Due {formatMoney(Math.max(total - paidTotal, 0))}</>}
           </span>
           {step === 'details' ? (
-            <Button disabled={!supplierId || !receivedLines.length || total < 0} onClick={() => setStep('payment')}>
+            <Button disabled={!supplierId || !receivedLines.length || total < 0} onClick={nextToPayment}>
               Next
             </Button>
           ) : (
@@ -545,7 +571,7 @@ function GrnDialog({ po, onClose }: { po: PurchaseOrder | null; onClose: () => v
               <Button variant="secondary" disabled={m.isPending} onClick={() => setStep('details')}>
                 Back
               </Button>
-              <Button loading={m.isPending} disabled={invalidPayment} onClick={() => m.mutate()}>
+              <Button loading={m.isPending} onClick={saveGrn}>
                 Save GRN
               </Button>
             </>
@@ -624,24 +650,20 @@ function GrnDialog({ po, onClose }: { po: PurchaseOrder | null; onClose: () => v
           )}
         </>
       ) : (
-        <div className="max-w-xl space-y-4">
-          <div className="rounded-lg border border-line/60 p-4">
-            <div className="flex justify-between"><span>GRN total</span><span className="font-semibold">{formatMoney(total)}</span></div>
-            <div className="mt-1 flex justify-between text-muted"><span>Paid now</span><span>{formatMoney(paidTotal)}</span></div>
-            <div className="mt-1 flex justify-between text-muted"><span>Balance due after payment</span><span>{formatMoney(Math.max(total - paidTotal, 0))}</span></div>
-          </div>
-          <div className="grid gap-4 sm:grid-cols-3">
-            <Field label="Cash">
-              <MoneyInput value={cashPaid} onChange={setCashPaid} />
-            </Field>
-            <Field label="Card">
-              <MoneyInput value={cardPaid} onChange={setCardPaid} />
-            </Field>
-            <Field label="Cheque">
-              <MoneyInput value={chequePaid} onChange={setChequePaid} />
-            </Field>
-          </div>
-          {invalidPayment && <p className="text-sm text-danger">Payment amounts cannot exceed the GRN total.</p>}
+        <div className="space-y-4">
+          <GrnTenderEditor
+            outstanding={total}
+            drafts={paymentDrafts}
+            setDrafts={setPaymentDrafts}
+            allowEmpty
+            hasCash={hasCashPayment}
+            hasOpenSession={!!session.data}
+            showErrors={showPaymentErrors}
+          />
+          <Checkbox checked={printPaymentReceipt} onChange={setPrintPaymentReceipt} label="Print receipt" />
+          {showPaymentErrors && paymentError && !paymentDrafts.some((tender) => grnTenderError(tender)) && (
+            <p className="text-sm text-danger">{paymentError}</p>
+          )}
         </div>
       )}
     </Modal>
@@ -680,7 +702,7 @@ function GrnsTab() {
         ]}
       />
       {view && (
-        <Drawer open onClose={() => setView(null)} title={grn.data?.grnNo ?? 'GRN'} width={760}>
+        <Drawer open onClose={() => setView(null)} title="Goods received" width={760}>
           {!grn.data ? (
             <Spinner />
           ) : (
@@ -699,87 +721,418 @@ function GrnsTab() {
 }
 
 function GrnDetailsPanel({ grn, onPaid }: { grn: Grn; onPaid: () => void }) {
-  const session = useCurrentSession();
-  const [cash, setCash] = useState<number | null>(0);
-  const [card, setCard] = useState<number | null>(0);
-  const [cheque, setCheque] = useState<number | null>(0);
-  const [key, setKey] = useState(() => crypto.randomUUID());
+  const settings = useSettingsData();
+  const [paying, setPaying] = useState(false);
   const outstanding = Math.max(grn.total - grn.paidAmount - grn.returnedAmount, 0);
-  const paidNow = (cash ?? 0) + (card ?? 0) + (cheque ?? 0);
-  const payments = [
-    ...(cash && cash > 0 ? [{ amount: cash, method: 'cash' as const }] : []),
-    ...(card && card > 0 ? [{ amount: card, method: 'card' as const }] : []),
-    ...(cheque && cheque > 0 ? [{ amount: cheque, method: 'cheque' as const }] : []),
-  ];
-  const invalidPayment = [cash, card, cheque].some((amount) => amount != null && amount < 0) || paidNow <= 0 || paidNow > outstanding;
+  const doc = () =>
+    tableDocHtml(
+      `${settings?.shop.name ?? ''} — Goods received ${grn.grnNo}`,
+      `Supplier: ${grn.supplier?.name ?? ''}${grn.poNo ? ` · PO: ${grn.poNo}` : ''}${grn.invoiceNo ? ` · Invoice: ${grn.invoiceNo}` : ''} · ${fmtDateTime(grn.createdAt)}`,
+      ['Product', 'SKU', 'Qty', 'Free', 'Unit cost', 'Batch', 'Expiry', 'Line'],
+      [
+        ...(grn.lines ?? []).map((line) => [
+          line.product?.name ?? '',
+          line.product?.sku ?? '',
+          fmtQty(line.qty),
+          fmtQty(line.freeQty),
+          (line.unitCost / 100).toFixed(2),
+          line.batchNo ?? '',
+          fmtDay(line.expiryDate),
+          (line.lineTotal / 100).toFixed(2),
+        ]),
+        ['', '', '', '', '', '', 'Total', (grn.total / 100).toFixed(2)],
+      ],
+    );
+
+  return (
+    <>
+      <div className="space-y-5">
+        <div className="flex flex-wrap items-center gap-2">
+          <div>
+            <p className="font-semibold">{grn.grnNo}</p>
+            <p className="text-sm text-muted">{grn.supplier?.name}{grn.poNo ? ` · PO ${grn.poNo}` : ''}</p>
+          </div>
+          <div className="ml-auto flex gap-2">
+            {outstanding > 0 && <Button size="sm" onClick={() => setPaying(true)}>Pay now</Button>}
+            <Button size="sm" variant="secondary" icon={<FileDown className="h-4 w-4" />} onClick={() => void saveAsPdf(doc(), grn.grnNo)}>
+              PDF
+            </Button>
+            <Button size="sm" variant="secondary" icon={<Printer className="h-4 w-4" />} onClick={() => void printDocument(doc())}>
+              Print
+            </Button>
+          </div>
+        </div>
+        <table className="w-full text-sm">
+          <thead>
+            <tr className="text-label text-muted">
+              <th className="py-2 text-left">Product</th>
+              <th className="text-right">Qty</th>
+              <th className="text-right">Unit cost</th>
+              <th>Batch</th>
+              <th>Expiry</th>
+              <th className="text-right">Line</th>
+            </tr>
+          </thead>
+          <tbody>
+            {grn.lines?.map((line) => (
+              <tr key={line.id} className="border-t border-line/60">
+                <td className="py-1.5">{line.product?.name}</td>
+                <td className="text-right tabular-nums">
+                  {fmtQty(line.qty)}
+                  {line.freeQty > 0 && ` + ${fmtQty(line.freeQty)} free`}
+                </td>
+                <td className="text-right tabular-nums">{formatMoney(line.unitCost)}</td>
+                <td className="text-muted">{line.batchNo ?? ''}</td>
+                <td className="text-muted">{fmtDay(line.expiryDate)}</td>
+                <td className="text-right tabular-nums">{formatMoney(line.lineTotal)}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+        <section className="rounded-lg border border-line/60 p-4">
+          <div className="flex justify-between"><span>GRN total</span><span>{formatMoney(grn.total)}</span></div>
+          <div className="mt-1 flex justify-between text-muted"><span>Paid</span><span>{formatMoney(grn.paidAmount)}</span></div>
+          <div className="mt-1 flex justify-between font-semibold"><span>Outstanding</span><span>{formatMoney(outstanding)}</span></div>
+        </section>
+      </div>
+      {paying && <PayGrnDialog grn={grn} onClose={() => setPaying(false)} onDone={onPaid} />}
+    </>
+  );
+}
+
+type GrnTenderMethod = 'cash' | 'cheque' | 'card' | 'bank';
+type GrnCardType = 'visa' | 'mastercard' | 'amex' | 'other';
+type GrnTenderDraft = {
+  key: string;
+  method: GrnTenderMethod;
+  amount: number | null;
+  bank: string;
+  date: string;
+  chequeNo: string;
+  branch: string;
+  drawer: string;
+  cardType: GrnCardType;
+  last4: string;
+  holderName: string;
+  reference: string;
+  fromAccount: string;
+};
+
+const GRN_TENDER_METHODS: { value: GrnTenderMethod; label: string; icon: LucideIcon }[] = [
+  { value: 'cash', label: 'Cash', icon: Banknote },
+  { value: 'cheque', label: 'Cheque', icon: FileText },
+  { value: 'card', label: 'Card', icon: CreditCard },
+  { value: 'bank', label: 'Bank transfer', icon: Landmark },
+];
+const GRN_CARD_TYPES: { value: GrnCardType; label: string }[] = [
+  { value: 'visa', label: 'Visa' },
+  { value: 'mastercard', label: 'Mastercard' },
+  { value: 'amex', label: 'Amex' },
+  { value: 'other', label: 'Other' },
+];
+const GRN_BANKS = ['Bank of Ceylon', "People's Bank", 'Commercial Bank', 'Hatton National Bank', 'Sampath Bank', 'Seylan Bank', 'National Savings Bank', 'NDB Bank', 'DFCC Bank', 'Nations Trust Bank', 'Pan Asia Bank', 'Union Bank', 'Cargills Bank', 'Amana Bank', 'HSBC', 'Standard Chartered'];
+const grnToday = () => new Date().toLocaleDateString('en-CA');
+const newGrnTender = (method: GrnTenderMethod, amount: number | null): GrnTenderDraft => ({
+  key: crypto.randomUUID(),
+  method,
+  amount,
+  bank: '',
+  date: grnToday(),
+  chequeNo: '',
+  branch: '',
+  drawer: '',
+  cardType: 'visa',
+  last4: '',
+  holderName: '',
+  reference: '',
+  fromAccount: '',
+});
+
+function grnTenderError(tender: GrnTenderDraft) {
+  if (!tender.amount || tender.amount <= 0) return 'Enter the amount';
+  if (tender.method === 'cheque') {
+    if (!/^\d{4,12}$/.test(tender.chequeNo.trim())) return 'Cheque number must be 4–12 digits';
+    if (!tender.bank.trim()) return 'Enter the cheque bank';
+    if (!tender.date) return 'Enter the cheque date';
+  }
+  if (tender.method === 'card') {
+    if (!/^\d{4}$/.test(tender.last4)) return 'Enter the last 4 digits of the card';
+    if (!tender.holderName.trim()) return 'Enter the card holder name';
+  }
+  if (tender.method === 'bank') {
+    if (!tender.bank.trim()) return 'Enter the bank';
+    if (!tender.reference.trim()) return 'Enter the transfer reference';
+    if (!tender.date) return 'Enter the transfer date';
+  }
+  return null;
+}
+
+function grnTenderPayload(tender: GrnTenderDraft) {
+  const amount = tender.amount!;
+  const opt = (value: string) => value.trim() || undefined;
+  switch (tender.method) {
+    case 'cash':
+      return { amount, method: 'cash' as const, reference: undefined, note: undefined };
+    case 'cheque':
+      return {
+        amount,
+        method: 'cheque' as const,
+        reference: tender.chequeNo.trim(),
+        note: `Cheque from ${tender.bank.trim()}${tender.branch.trim() ? `, branch ${tender.branch.trim()}` : ''}, dated ${tender.date}${opt(tender.drawer) ? `, drawer ${tender.drawer.trim()}` : ''}`,
+      };
+    case 'card':
+      return {
+        amount,
+        method: 'card' as const,
+        reference: `****${tender.last4}`,
+        note: `${tender.cardType} card; holder ${tender.holderName.trim()}`,
+      };
+    case 'bank':
+      return {
+        amount,
+        method: 'bank' as const,
+        reference: tender.reference.trim(),
+        note: `Transfer via ${tender.bank.trim()} on ${tender.date}${opt(tender.fromAccount) ? ` from ${tender.fromAccount.trim()}` : ''}`,
+      };
+  }
+}
+
+function grnTenderLabel(tender: GrnTenderDraft) {
+  switch (tender.method) {
+    case 'cash':
+      return 'Cash';
+    case 'cheque':
+      return `Cheque #${tender.chequeNo.trim()} · ${tender.bank.trim()}`;
+    case 'card':
+      return `${GRN_CARD_TYPES.find((type) => type.value === tender.cardType)?.label ?? 'Card'} ****${tender.last4}`;
+    case 'bank':
+      return `Bank transfer · ${tender.reference.trim()}`;
+  }
+}
+
+function grnTenderFormError(drafts: GrnTenderDraft[], total: number, outstanding: number, allowEmpty: boolean) {
+  const rowError = drafts.map(grnTenderError).find(Boolean);
+  if (rowError) return rowError;
+  if (!drafts.length) return allowEmpty ? null : 'Add a payment method';
+  if (total <= 0) return 'Enter the amount';
+  if (total > outstanding) return 'Total is more than the outstanding balance';
+  return null;
+}
+
+function GrnTenderEditor({
+  outstanding,
+  drafts,
+  setDrafts,
+  allowEmpty,
+  hasCash,
+  hasOpenSession,
+  showErrors,
+}: {
+  outstanding: number;
+  drafts: GrnTenderDraft[];
+  setDrafts: (drafts: GrnTenderDraft[]) => void;
+  allowEmpty: boolean;
+  hasCash: boolean;
+  hasOpenSession: boolean;
+  showErrors: boolean;
+}) {
+  const total = drafts.reduce((sum, tender) => sum + (tender.amount ?? 0), 0);
+  const left = outstanding - total;
+  const rowErrors = drafts.map(grnTenderError);
+  const update = (key: string, patch: Partial<GrnTenderDraft>) => setDrafts(drafts.map((row) => row.key === key ? { ...row, ...patch } : row));
+  const remove = (key: string) => setDrafts(drafts.filter((row) => row.key !== key));
+  const add = () => {
+    const remainder = outstanding - total;
+    const nextMethod = GRN_TENDER_METHODS.find((method) => !drafts.some((row) => row.method === method.value))?.value ?? 'cash';
+    setDrafts([...drafts, newGrnTender(nextMethod, remainder > 0 ? remainder : null)]);
+  };
+  return (
+    <div className="space-y-3">
+      <datalist id="grn-payment-banks">
+        {GRN_BANKS.map((bank) => <option key={bank} value={bank} />)}
+      </datalist>
+      {drafts.map((tender, index) => (
+        <div key={tender.key} className={cn('rounded-xl border bg-card p-3', showErrors && rowErrors[index] ? 'border-danger' : 'border-line')}>
+          <div className="flex items-end gap-3">
+            <div className="flex flex-1 flex-wrap gap-1.5">
+              {GRN_TENDER_METHODS.map((method) => (
+                <button
+                  key={method.value}
+                  type="button"
+                  onClick={() => update(tender.key, { method: method.value })}
+                  className={cn(
+                    'flex items-center gap-1.5 rounded-lg border px-3 py-2 text-sm',
+                    tender.method === method.value ? 'border-accent bg-accent-tint font-medium text-accent-dark' : 'border-line text-muted hover:bg-raised',
+                  )}
+                >
+                  <method.icon className="h-4 w-4" />
+                  {method.label}
+                </button>
+              ))}
+            </div>
+            <Field label="Amount" className="w-44">
+              <MoneyInput value={tender.amount} onChange={(amount) => update(tender.key, { amount })} autoFocus={index === 0} />
+            </Field>
+            {(drafts.length > 1 || allowEmpty) && (
+              <Button variant="ghost" size="sm" icon={<Trash2 className="h-4 w-4" />} onClick={() => remove(tender.key)} aria-label="Remove payment method" className="mb-1" />
+            )}
+          </div>
+          {tender.method === 'cheque' && (
+            <div className="mt-3 grid grid-cols-3 gap-3">
+              <Field label="Cheque number" required>
+                <Input inputMode="numeric" value={tender.chequeNo} onChange={(e) => update(tender.key, { chequeNo: e.target.value.replace(/\D/g, '') })} placeholder="123456" />
+              </Field>
+              <Field label="Bank" required>
+                <Input list="grn-payment-banks" value={tender.bank} onChange={(e) => update(tender.key, { bank: e.target.value })} />
+              </Field>
+              <Field label="Branch">
+                <Input value={tender.branch} onChange={(e) => update(tender.key, { branch: e.target.value })} />
+              </Field>
+              <Field label="Cheque date" required>
+                <Input type="date" value={tender.date} onChange={(e) => update(tender.key, { date: e.target.value })} />
+              </Field>
+              <Field label="Account holder" className="col-span-2">
+                <Input value={tender.drawer} onChange={(e) => update(tender.key, { drawer: e.target.value })} />
+              </Field>
+            </div>
+          )}
+          {tender.method === 'card' && (
+            <div className="mt-3 grid grid-cols-4 gap-3">
+              <Field label="Card type" required>
+                <Select value={tender.cardType} onChange={(e) => update(tender.key, { cardType: e.target.value as GrnCardType })}>
+                  {GRN_CARD_TYPES.map((type) => <option key={type.value} value={type.value}>{type.label}</option>)}
+                </Select>
+              </Field>
+              <Field label="Last 4 digits" required>
+                <Input inputMode="numeric" maxLength={4} value={tender.last4} onChange={(e) => update(tender.key, { last4: e.target.value.replace(/\D/g, '').slice(0, 4) })} placeholder="1234" />
+              </Field>
+              <Field label="Card holder name" required className="col-span-2">
+                <Input value={tender.holderName} onChange={(e) => update(tender.key, { holderName: e.target.value })} />
+              </Field>
+              <p className="col-span-4 text-xs text-muted">Only enter the last 4 digits from the card slip, never the full card number.</p>
+            </div>
+          )}
+          {tender.method === 'bank' && (
+            <div className="mt-3 grid grid-cols-4 gap-3">
+              <Field label="Received to bank" required>
+                <Input list="grn-payment-banks" value={tender.bank} onChange={(e) => update(tender.key, { bank: e.target.value })} />
+              </Field>
+              <Field label="Transfer reference" required>
+                <Input maxLength={100} value={tender.reference} onChange={(e) => update(tender.key, { reference: e.target.value })} />
+              </Field>
+              <Field label="Transfer date" required>
+                <Input type="date" value={tender.date} onChange={(e) => update(tender.key, { date: e.target.value })} />
+              </Field>
+              <Field label="From account">
+                <Input maxLength={100} value={tender.fromAccount} onChange={(e) => update(tender.key, { fromAccount: e.target.value })} placeholder="Optional" />
+              </Field>
+            </div>
+          )}
+          {showErrors && rowErrors[index] && <p className="mt-2 text-xs text-danger">{rowErrors[index]}</p>}
+        </div>
+      ))}
+      <div className="flex items-center gap-3">
+        <Button
+          variant="soft"
+          size="sm"
+          icon={<Plus className="h-4 w-4" />}
+          onClick={add}
+          disabled={drafts.length >= GRN_TENDER_METHODS.length}
+        >
+          {drafts.length ? 'Add another payment method' : 'Add payment method'}
+        </Button>
+        <div className="flex-1" />
+        <div className="grid grid-cols-3 gap-6 text-right text-sm">
+          <span><span className="block text-xs text-muted">Owes</span><span className="tabular-nums">{formatMoney(outstanding)}</span></span>
+          <span><span className="block text-xs text-muted">Paying now</span><span className="font-semibold tabular-nums">{formatMoney(total)}</span></span>
+          <span><span className="block text-xs text-muted">{left >= 0 ? 'Still owes' : 'Overpayment'}</span><span className={cn('font-semibold tabular-nums', left < 0 && 'text-danger')}>{formatMoney(Math.abs(left))}</span></span>
+        </div>
+      </div>
+      {hasCash && !hasOpenSession && <p className="text-xs text-warning">No register is open — the cash part will not show in a Z-report.</p>}
+    </div>
+  );
+}
+
+function PayGrnDialog({ grn, onClose, onDone }: { grn: Grn; onClose: () => void; onDone: () => void }) {
+  const session = useCurrentSession();
+  const settings = useSettingsData();
+  const [drafts, setDrafts] = useState<GrnTenderDraft[]>(() => [newGrnTender('cash', Math.max(grn.total - grn.paidAmount - grn.returnedAmount, 0))]);
+  const [printIt, setPrintIt] = useState(true);
+  const [showErrors, setShowErrors] = useState(false);
+  const [key] = useState(() => crypto.randomUUID());
+  const outstanding = Math.max(grn.total - grn.paidAmount - grn.returnedAmount, 0);
+  const total = drafts.reduce((sum, tender) => sum + (tender.amount ?? 0), 0);
+  const left = outstanding - total;
+  const hasCash = drafts.some((tender) => tender.method === 'cash');
+  const formError = grnTenderFormError(drafts, total, outstanding, false);
   const payment = useMutation({
     mutationFn: () =>
       purchasesApi.payGrn(
         grn.id,
-        { payments, sessionId: cash && cash > 0 ? session.data?.id : undefined },
+        {
+          payments: drafts.map(grnTenderPayload),
+          sessionId: hasCash ? session.data?.id : undefined,
+        },
         key,
       ),
     onSuccess: () => {
-      toast.success('Payment recorded');
-      setCash(0);
-      setCard(0);
-      setCheque(0);
-      setKey(crypto.randomUUID());
-      onPaid();
+      toast.success(`Payment ${formatMoney(total)} recorded`, `Still owes ${formatMoney(Math.max(left, 0))}`);
+      if (printIt) {
+        const html = tableDocHtml(
+          `${settings?.shop.name ?? ''} — Supplier payment`,
+          `Supplier: ${grn.supplier?.name ?? ''} · GRN: ${grn.grnNo}`,
+          ['Payment method', 'Reference', 'Amount'],
+          [
+            ...drafts.map((tender) => [grnTenderLabel(tender), grnTenderPayload(tender).reference ?? '', formatMoney(tender.amount ?? 0)]),
+            ['', 'Total', formatMoney(total)],
+          ],
+        );
+        void printDocument(html);
+      }
+      onDone();
+      onClose();
     },
     onError: (e) => toast.error('Payment not saved', errorMessage(e)),
   });
+  const save = () => {
+    if (formError) {
+      setShowErrors(true);
+      return toast.warning('Check the payment', formError);
+    }
+    payment.mutate();
+  };
 
   return (
-    <div className="space-y-5">
-      <table className="w-full text-sm">
-        <tbody>
-          {grn.lines?.map((l) => (
-            <tr key={l.id} className="border-b border-line/60">
-              <td className="py-1.5">{l.product?.name}</td>
-              <td className="text-right tabular-nums">
-                {fmtQty(l.qty)}
-                {l.freeQty > 0 && ` + ${fmtQty(l.freeQty)} free`}
-              </td>
-              <td className="text-right tabular-nums">{formatMoney(l.unitCost)}</td>
-              <td className="text-muted">{l.batchNo ?? ''}</td>
-              <td className="text-muted">{fmtDay(l.expiryDate)}</td>
-              <td className="text-right tabular-nums">{formatMoney(l.lineTotal)}</td>
-            </tr>
-          ))}
-        </tbody>
-      </table>
-      <section className="rounded-lg border border-line/60 p-4">
-        <div className="flex justify-between"><span>GRN total</span><span>{formatMoney(grn.total)}</span></div>
-        <div className="mt-1 flex justify-between text-muted"><span>Paid</span><span>{formatMoney(grn.paidAmount)}</span></div>
-        <div className="mt-1 flex justify-between font-semibold"><span>Outstanding</span><span>{formatMoney(outstanding)}</span></div>
-        {outstanding > 0 && (
-          <div className="mt-4 space-y-3 border-t border-line/60 pt-4">
-            <h4 className="font-semibold">Pay now</h4>
-            <div className="grid gap-3 sm:grid-cols-3">
-              <Field label="Cash">
-                <MoneyInput value={cash} onChange={setCash} />
-              </Field>
-              <Field label="Card">
-                <MoneyInput value={card} onChange={setCard} />
-              </Field>
-              <Field label="Cheque">
-                <MoneyInput value={cheque} onChange={setCheque} />
-              </Field>
-            </div>
-            <div className="flex justify-between text-sm text-muted">
-              <span>Paying now</span><span>{formatMoney(paidNow)}</span>
-            </div>
-            {paidNow > outstanding && <p className="text-sm text-danger">Payment cannot exceed the outstanding balance.</p>}
-            <div className="flex justify-end">
-              <Button loading={payment.isPending} disabled={invalidPayment} onClick={() => payment.mutate()}>
-                Pay now
-              </Button>
-            </div>
-          </div>
-        )}
-      </section>
-    </div>
+    <Modal
+      open
+      onClose={onClose}
+      title={`Pay GRN — ${grn.grnNo}`}
+      description={`Outstanding ${formatMoney(outstanding)}`}
+      size="xl"
+      footer={
+        <>
+          <Checkbox checked={printIt} onChange={setPrintIt} label="Print receipt" />
+          <div className="flex-1" />
+          <Button variant="secondary" disabled={payment.isPending} onClick={onClose}>Cancel</Button>
+          <Button loading={payment.isPending} disabled={total <= 0} onClick={save}>
+            Save payment {total > 0 ? formatMoney(total) : ''}
+          </Button>
+        </>
+      }
+    >
+      <GrnTenderEditor
+        outstanding={outstanding}
+        drafts={drafts}
+        setDrafts={setDrafts}
+        allowEmpty={false}
+        hasCash={hasCash}
+        hasOpenSession={!!session.data}
+        showErrors={showErrors}
+      />
+      {showErrors && formError && !drafts.some((tender) => grnTenderError(tender)) && (
+        <p className="mt-3 text-sm text-danger">{formError}</p>
+      )}
+    </Modal>
   );
 }
 

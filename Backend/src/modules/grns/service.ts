@@ -20,13 +20,13 @@ export interface GrnInput {
   discount?: number;
   paidAmount?: number;
   paymentMethod?: 'cash' | 'card' | 'bank' | 'qr';
-  payments?: { amount: number; method: 'cash' | 'card' | 'cheque' | 'qr' }[];
+  payments?: { amount: number; method: 'cash' | 'card' | 'cheque' | 'bank' | 'qr'; reference?: string; note?: string }[];
   sessionId?: string;
   lines: { productId: string; qty: number; freeQty?: number; unitCost: number; batchNo?: string; expiryDate?: string; newSellingPrice?: number }[];
 }
 
 export interface GrnPaymentInput {
-  payments: { amount: number; method: 'cash' | 'card' | 'cheque' | 'qr' }[];
+  payments: { amount: number; method: 'cash' | 'card' | 'cheque' | 'bank' | 'qr'; reference?: string; note?: string }[];
   sessionId?: string;
 }
 
@@ -154,7 +154,8 @@ export async function createGrn(actor: Actor, body: GrnInput) {
           amount: payment.amount,
           method: payment.method,
           sessionId: payment.method === 'cash' ? body.sessionId : undefined,
-          reference: body.invoiceNo ?? grnNo,
+          reference: payment.reference ?? body.invoiceNo ?? grnNo,
+          note: payment.note,
           allocations: [{ grnId: grn.id, amount: payment.amount }],
         });
         balance = r.balance;
@@ -236,7 +237,8 @@ export async function payGrn(actor: Actor, id: string, body: GrnPaymentInput) {
           amount: payment.amount,
           method: payment.method,
           sessionId: payment.method === 'cash' ? body.sessionId : undefined,
-          reference: grn.invoiceNo ?? grn.grnNo,
+          reference: payment.reference ?? grn.invoiceNo ?? grn.grnNo,
+          note: payment.note,
           allocations: [{ grnId: grn.id, amount: payment.amount }],
         });
         balance = result.balance;
