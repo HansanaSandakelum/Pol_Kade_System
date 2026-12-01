@@ -51,5 +51,11 @@ if (missing.length) throw new Error(`The packaged app is missing: ${missing.join
 const pkg = JSON.parse(fs.readFileSync(path.join(frontend, 'package.json'), 'utf8'));
 const exe = path.join(frontend, 'dist', `GrocerEase-POS-Setup-${pkg.version}.exe`);
 if (!fs.existsSync(exe)) throw new Error(`Installer not found: ${exe}`);
+// A fingerprint next to the installer: copy both, then compare on the shop PC
+// (PowerShell: Get-FileHash <exe> -Algorithm SHA256) — catches a damaged USB copy before NSIS does.
+const { createHash } = await import('node:crypto');
+const hash = createHash('sha256').update(fs.readFileSync(exe)).digest('hex').toUpperCase();
+fs.writeFileSync(`${exe}.sha256.txt`, `${hash}  ${path.basename(exe)}\r\nSize: ${fs.statSync(exe).size} bytes\r\n`);
 console.log(`\n✔ ${path.relative(repo, exe)} — ${(fs.statSync(exe).size / 1024 / 1024).toFixed(0)} MB`);
+console.log(`  SHA-256 ${hash} (also in ${path.basename(exe)}.sha256.txt)`);
 console.log('  contains the app + resources/server (backend, Node, PostgreSQL, WinSW, VC++ runtime, setup)');
