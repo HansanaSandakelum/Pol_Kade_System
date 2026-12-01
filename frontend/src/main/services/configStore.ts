@@ -2,12 +2,13 @@ import { app } from 'electron';
 import fs from 'node:fs';
 import path from 'node:path';
 import { DEFAULT_CONFIG, type LocalConfig } from '@shared/types/ipc';
+import { readRuntime } from './server';
 
 /** Tiny JSON config store in %APPDATA%/GrocerEase POS/config.json (atomic writes). */
-let cache: LocalConfig | null = null;
+let cache: LocalConfig | null = null; // what is saved in the file
 const file = () => path.join(app.getPath('userData'), 'config.json');
 
-export function loadConfig(): LocalConfig {
+function saved(): LocalConfig {
   if (cache) return cache;
   try {
     const raw = JSON.parse(fs.readFileSync(file(), 'utf8')) as Partial<LocalConfig>;
@@ -18,8 +19,19 @@ export function loadConfig(): LocalConfig {
   return cache;
 }
 
+/**
+ * The settings in use. Installed by the one-.exe installer, the server address comes from
+ * %ProgramData%\GrocerEase\runtime.json (the port can differ per PC) — unless someone typed another
+ * address in Settings → Connection (backendUrlAuto = false).
+ */
+export function loadConfig(): LocalConfig {
+  const cfg = saved();
+  const rt = cfg.backendUrlAuto !== false ? readRuntime() : null;
+  return rt ? { ...cfg, backendUrl: rt.apiUrl } : cfg;
+}
+
 export function saveConfig<K extends keyof LocalConfig>(key: K, value: LocalConfig[K]) {
-  const cfg = { ...loadConfig(), [key]: value };
+  const cfg = { ...saved(), [key]: value };
   fs.mkdirSync(path.dirname(file()), { recursive: true });
   const tmp = `${file()}.tmp`;
   fs.writeFileSync(tmp, JSON.stringify(cfg, null, 2));
@@ -29,6 +41,7 @@ export function saveConfig<K extends keyof LocalConfig>(key: K, value: LocalConf
 
 const VALIDATORS: { [K in keyof LocalConfig]: (v: unknown) => boolean } = {
   backendUrl: (v) => typeof v === 'string' && /^https?:\/\/[^\s]+$/.test(v),
+  backendUrlAuto: (v) => typeof v === 'boolean',
   registerCode: (v) => typeof v === 'string' && /^[A-Z0-9-]{1,20}$/.test(v),
   receiptPrinter: (v) => typeof v === 'string' && v.length < 300,
   receiptWidthMm: (v) => v === 58 || v === 80,

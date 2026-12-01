@@ -1,8 +1,27 @@
 import { useConfigStore } from '@renderer/stores/configStore';
 import { toast } from '@renderer/stores/toastStore';
+import { useReceiptPreview } from '@renderer/stores/receiptPreviewStore';
 
-/** Print a receipt silently on the configured receipt printer (browser fallback: print dialog). */
+const titleOf = (html: string) => (/<title>([^<]*)<\/title>/i.exec(html)?.[1] ?? 'Receipt').trim() || 'Receipt';
+
+/** Show a receipt on screen, exactly as it prints (with Print / Save as PDF). */
+export function previewReceipt(html: string, title = titleOf(html)) {
+  useReceiptPreview.getState().show({ html, title, fileName: title.replace(/[^\w.-]+/g, '_') });
+}
+
+/**
+ * Print a receipt (sale, credit slip, payment, X/Z report): silently on the receipt printer chosen in
+ * Setup → Hardware. With no receipt printer chosen, it is shown on screen instead — printing "silently" to
+ * whatever Windows' default printer is (often none, or "Print to PDF") would show nothing at all.
+ */
 export async function printReceiptHtml(html: string, copies = 1) {
+  const cfg = useConfigStore.getState().config;
+  if (window.pos && !cfg.receiptPrinter) return previewReceipt(html);
+  return printOnReceiptPrinter(html, copies);
+}
+
+/** Print on the receipt printer, no dialog (browser fallback: print dialog). */
+export async function printOnReceiptPrinter(html: string, copies = 1) {
   const cfg = useConfigStore.getState().config;
   try {
     if (window.pos) {

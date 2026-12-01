@@ -4,9 +4,20 @@ import { prisma } from './db/prisma';
 import { buildApp } from './app';
 import { logger } from './lib/logger';
 import { startJobs, stopJobs } from './jobs';
+import { databaseRole, prepareCloudDatabase } from './modules/cloud/database';
+import { BLOCKED_PORTS } from './modules/sync/client';
 
 async function main() {
   await prisma.$connect();
+  // Keep shop and cloud databases apart (docs/SYNC.md).
+  if (env.APP_MODE === 'cloud') {
+    if (BLOCKED_PORTS.has(env.PORT)) {
+      throw new Error(`PORT ${env.PORT} is blocked for web connections (Fetch "bad ports", e.g. 5060 = SIP) — the shop could never reach this cloud. Use another port, e.g. 5070.`);
+    }
+    logger.info(await prepareCloudDatabase(prisma), 'cloud database ready');
+  } else if ((await databaseRole(prisma)) === 'cloud') {
+    throw new Error('DATABASE_URL points at the cloud database — a shop server must use its own database');
+  }
   const app = buildApp();
   const server = http.createServer(app);
   server.keepAliveTimeout = 65_000;
@@ -24,17 +35,17 @@ async function main() {
   });
 
   server.listen(env.PORT, env.HOST, () => {
-    logger.info(`GrocerEase POS API ${env.version} listening on http://${env.HOST}:${env.PORT}`);
+    logger.info(`GrocerEase POS ${env.APP_MODE === 'cloud' ? 'cloud sync server' : 'API'} ${env.version} listening on http://${env.HOST}:${env.PORT}`);
     if (env.ENABLE_DOCS) logger.info(`API docs: http://${env.HOST}:${env.PORT}/docs`);
   });
-  await startJobs();
+  if (env.APP_MODE === 'shop') await startJobs();
 
   let closing = false;
   const shutdown = (signal: string) => {
     if (closing) return;
     closing = true;
     logger.info(`${signal} received — shutting down`);
-    stopJobs();
+    if (env.APP_MODE === 'shop') stopJobs();
     server.close(async () => {
       await prisma.$disconnect();
       logger.info('stopped');

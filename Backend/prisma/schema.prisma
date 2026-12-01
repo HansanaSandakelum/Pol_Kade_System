@@ -1136,3 +1136,64 @@ model DocSequence {
 
   @@map("doc_sequences")
 }
+
+// ── Cloud sync (shop → cloud backup) ──
+// See docs/SYNC.md. Both tables stay on this PC: they are never sent to the cloud.
+
+/// Queue of changed rows waiting to be sent to the cloud. Filled by database triggers
+/// (grocerease_sync_capture) on every synced table; rows are removed once the cloud confirms them.
+model SyncChange {
+  seq       BigInt   @id @default(autoincrement())
+  tableName String   @map("table_name")
+  /// Primary-key columns of the changed row, e.g. {"id": "..."} or {"product_id": "...", "outlet_id": "..."}.
+  rowKey    Json     @map("row_key")
+  /// U = inserted or updated (send the current row), D = deleted.
+  op        String   @db.Char(1)
+  changedAt DateTime @default(now()) @map("changed_at") @db.Timestamptz(6)
+
+  @@index([changedAt])
+  @@map("sync_changes")
+}
+
+/// Cloud sync connection and progress (single row, id = 1).
+model SyncState {
+  id               Int       @id @default(1)
+  cloudUrl         String?   @map("cloud_url")
+  deviceId         String?   @map("device_id")
+  deviceKey        String?   @map("device_key")
+  lastAttemptAt    DateTime? @map("last_attempt_at") @db.Timestamptz(6)
+  lastSuccessAt    DateTime? @map("last_success_at") @db.Timestamptz(6)
+  lastError        String?   @map("last_error")
+  pushedTotal      BigInt    @default(0) @map("pushed_total")
+  snapshotQueuedAt DateTime? @map("snapshot_queued_at") @db.Timestamptz(6)
+  updatedAt        DateTime  @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  @@map("sync_state")
+}
+
+// ── Cloud side (APP_MODE=cloud only; empty on a shop PC, never synced) ──
+
+/// A shop PC allowed to push data. One shop = one active device; pairing a new PC revokes the old one.
+model CloudDevice {
+  id         String    @id @default(uuid(7)) @db.Uuid
+  name       String
+  /// sha256 of the device key (the key itself is only ever shown to the shop PC once).
+  keyHash    String    @map("key_hash")
+  createdAt  DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+  lastPushAt DateTime? @map("last_push_at") @db.Timestamptz(6)
+  pushedOps  BigInt    @default(0) @map("pushed_ops")
+  revokedAt  DateTime? @map("revoked_at") @db.Timestamptz(6)
+
+  @@map("cloud_devices")
+}
+
+/// One-time pairing codes (stored hashed, short expiry).
+model CloudPairingCode {
+  codeHash  String    @id @map("code_hash")
+  createdAt DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+  expiresAt DateTime  @map("expires_at") @db.Timestamptz(6)
+  usedAt    DateTime? @map("used_at") @db.Timestamptz(6)
+  deviceId  String?   @map("device_id") @db.Uuid
+
+  @@map("cloud_pairing_codes")
+}

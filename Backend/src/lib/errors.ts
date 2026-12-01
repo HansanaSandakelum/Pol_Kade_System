@@ -16,6 +16,9 @@ export type ErrorCode =
   | 'PASSWORD_CHANGE_REQUIRED'
   | 'ACCOUNT_LOCKED'
   | 'MAINTENANCE'
+  | 'SCHEMA_MISMATCH'
+  | 'CLOUD_UNREACHABLE'
+  | 'CLOUD_ERROR'
   | 'INTERNAL';
 
 export const ERROR_STATUS: Record<ErrorCode, number> = {
@@ -36,6 +39,9 @@ export const ERROR_STATUS: Record<ErrorCode, number> = {
   CONFLICT: 409,
   ACCOUNT_LOCKED: 423,
   MAINTENANCE: 503,
+  SCHEMA_MISMATCH: 409,
+  CLOUD_UNREACHABLE: 502,
+  CLOUD_ERROR: 502,
   INTERNAL: 500,
 };
 

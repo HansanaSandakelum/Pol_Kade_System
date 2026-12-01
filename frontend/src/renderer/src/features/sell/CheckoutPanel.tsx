@@ -11,6 +11,7 @@ import { toast } from '@renderer/stores/toastStore';
 import type { CreditSnapshot, PaymentInput, PaymentMethod } from '@renderer/types/api';
 import { Kbd } from './Kbd';
 import { useSellUi } from './sellStore';
+import { healStaleCart } from './staleCart';
 import { useSubmitSale } from './useSubmitSale';
 
 export interface CheckoutPanelHandle {
@@ -132,7 +133,7 @@ export const CheckoutPanel = forwardRef<CheckoutPanelHandle, Props>(function Che
         }
         total = q.total;
       } catch (e) {
-        toast.error('Could not price the bill', errorMessage(e));
+        if (!healStaleCart(e)) toast.error('Could not price the bill', errorMessage(e));
         return;
       }
       const ok = await submit([{ method: 'credit', amount: total }], total);
@@ -160,7 +161,7 @@ export const CheckoutPanel = forwardRef<CheckoutPanelHandle, Props>(function Che
       try {
         total = (await salesApi.quote({ customerId, lines: toSaleLines(lines), cartDiscount, paymentMethods: methods })).total;
       } catch (e) {
-        toast.error('Could not price the bill', errorMessage(e));
+        if (!healStaleCart(e)) toast.error('Could not price the bill', errorMessage(e));
         return;
       }
       const cash = mode === 'card' ? 0 : touched ? (parseMoney(cashText) ?? 0) : total;

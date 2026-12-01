@@ -7,6 +7,21 @@ files:
   - 'out/**/*'
   - 'package.json'
   - '!**/*.map'
+# The whole shop server, set up by resources\server\setup\setup.mjs (installer/README.md).
+# Build these first: node installer/scripts/build-installer.mjs does everything.
+extraResources:
+  - from: ../installer/staging/backend
+    to: server/backend
+  - from: ../installer/vendor/node
+    to: server/node
+  - from: ../installer/vendor/pgsql
+    to: server/pgsql
+  - from: ../installer/vendor/winsw
+    to: server/winsw
+  - from: ../installer/vendor/vcredist
+    to: server/vcredist
+  - from: ../installer/setup
+    to: server/setup
 win:
   icon: build/icon.png
   target:
@@ -22,4 +37,8 @@ nsis:
   createStartMenuShortcut: true
   shortcutName: GrocerEase POS
   runAfterFinish: true
+  # Sets up / updates / removes the shop server (database + API services) — build/installer.nsh
+  include: build/installer.nsh
+  # Uninstall: the hooks ask about the shop data; never delete the app's own settings silently either.
+  deleteAppDataOnUninstall: false
 npmRebuild: false

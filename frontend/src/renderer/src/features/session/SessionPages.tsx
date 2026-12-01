@@ -6,7 +6,8 @@ import { ArrowDownToLine, ArrowUpFromLine, Landmark, Printer } from 'lucide-reac
 import { Page } from '@renderer/components/layout/AppShell';
 import { Button, Card, EmptyState, Field, Input, KpiStat, Modal, MoneyInput, PageHeader, SegmentedControl, Spinner } from '@renderer/components/ui';
 import { sessionsApi } from '@renderer/api/sessions';
-import { errorMessage } from '@renderer/api/client';
+import { ApiError, errorMessage } from '@renderer/api/client';
+import { syncApi } from '@renderer/api/sync';
 import { useCurrentSession, useSettingsData } from '@renderer/hooks/useAppData';
 import { useAuthStore, useCan } from '@renderer/stores/authStore';
 import { useConfigStore } from '@renderer/stores/configStore';
@@ -229,6 +230,28 @@ export function XReportPage() {
   );
 }
 
+/**
+ * Day-end sync after the register is closed (when this PC is connected to a cloud): tells the cashier
+ * whether today's data reached the cloud, or that it will be sent automatically when the internet is back.
+ * The backend also starts this sync on its own, so nothing is lost if the app is closed meanwhile.
+ */
+async function sendDayToCloud() {
+  try {
+    const status = await syncApi.status();
+    if (!status.paired) return;
+    toast.info("Sending today's data to the cloud…");
+    const r = await syncApi.now();
+    if (r.done) toast.success("All of today's data is in the cloud");
+    else toast.info('Still uploading to the cloud', `${r.remaining.toLocaleString()} changes left — it continues in the background.`);
+  } catch (e) {
+    if (e instanceof ApiError && e.code === 'CLOUD_UNREACHABLE') {
+      toast.warning('No internet right now', "Today's data is safe on this PC and is sent to the cloud automatically when the internet is back.");
+    } else {
+      toast.warning('Cloud sync did not finish', `${errorMessage(e)} Check Setup → Cloud sync.`);
+    }
+  }
+}
+
 export function CloseRegisterPage() {
   const { t } = useTranslation();
   const navigate = useNavigate();
@@ -247,6 +270,7 @@ export function CloseRegisterPage() {
       if (settings) void printReceiptHtml(sessionReportHtml(r.zReport, settings, width, 'Z'));
       void qc.invalidateQueries({ queryKey: ['session'] });
       navigate('/');
+      void sendDayToCloud().finally(() => void qc.invalidateQueries({ queryKey: ['sync'] }));
     },
     onError: (e) => toast.error('Register not closed', errorMessage(e)),
   });

@@ -14,6 +14,9 @@ interface ConnectionState {
   markFailure(): void;
   setMaintenance(on: boolean, reason: string | null): void;
   restartWaiting(): void;
+  /** a restore from the cloud was started from this app: watch /health closely until it finishes */
+  restoreWatch: boolean;
+  setRestoreWatch(on: boolean): void;
 }
 
 export const useConnectionStore = create<ConnectionState>((set, get) => ({
@@ -27,4 +30,6 @@ export const useConnectionStore = create<ConnectionState>((set, get) => ({
   markFailure: () => set({ status: get().everConnected ? 'offline' : 'starting' }),
   setMaintenance: (on, reason) => set({ maintenance: on, maintenanceReason: reason }),
   restartWaiting: () => set({ status: 'starting', startedAt: Date.now() }),
+  restoreWatch: false,
+  setRestoreWatch: (on) => set({ restoreWatch: on }),
 }));

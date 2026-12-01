@@ -137,17 +137,33 @@ describe('catalog and purchasing', () => {
     expect(g1.status).toBe(201);
     expect(g1.body.data.total).toBe(420000 - 5000);
     expect((await prisma.purchaseOrder.findUniqueOrThrow({ where: { id: po.id } })).status).toBe('partially_received');
-    await api().post('/api/v1/grns').set(auth(admin)).send({ supplierId: sup.id, poId: po.id, paidAmount: 100000, paymentMethod: 'cash', lines: [{ productId: p.id, qty: 30, unitCost: 21000 }] });
+    const paidGrn = await api().post('/api/v1/grns').set(auth(admin)).send({
+      supplierId: sup.id,
+      poId: po.id,
+      payments: [{ amount: 60000, method: 'cash' }, { amount: 40000, method: 'card' }],
+      lines: [{ productId: p.id, qty: 30, unitCost: 21000 }],
+    });
+    expect(paidGrn.status).toBe(201);
+    const splitPayments = await prisma.supplierPayment.findMany({ where: { supplierId: sup.id }, select: { amount: true, method: true } });
+    expect(splitPayments).toEqual(expect.arrayContaining([{ amount: 60000n, method: 'cash' }, { amount: 40000n, method: 'card' }]));
     expect((await prisma.purchaseOrder.findUniqueOrThrow({ where: { id: po.id } })).status).toBe('received');
     expect(await stockOf(p.id)).toBe(50);
 
     const list = await api().get(`/api/v1/grns?supplierId=${sup.id}`).set(auth(admin));
     expect(list.body.meta.total).toBe(2);
+    expect(list.body.data).toEqual(expect.arrayContaining([expect.objectContaining({ poNo: po.poNo })]));
+    const poSearch = await api().get(`/api/v1/grns?search=${encodeURIComponent(po.poNo)}`).set(auth(admin));
+    expect(poSearch.body.meta.total).toBe(2);
     const detail = await api().get(`/api/v1/grns/${g1.body.data.id}`).set(auth(admin));
     expect(detail.body.data.lines[0].product.id).toBe(p.id);
+    const laterPayment = await api().post(`/api/v1/grns/${paidGrn.body.data.id}/payments`).set(auth(admin)).send({
+      payments: [{ amount: 20000, method: 'cash' }, { amount: 30000, method: 'card' }],
+    });
+    expect(laterPayment.status).toBe(201);
+    expect(laterPayment.body.data.grn.paidAmount).toBe(150000);
     const ledger = await api().get(`/api/v1/suppliers/${sup.id}/ledger`).set(auth(admin));
-    expect(ledger.body.data.balance).toBe(415000 + 630000 - 100000);
-    expect(ledger.body.data.entries).toHaveLength(3);
+    expect(ledger.body.data.balance).toBe(415000 + 630000 - 100000 - 50000);
+    expect(ledger.body.data.entries).toHaveLength(6);
     expect((await api().get(`/api/v1/purchase-orders/${po.id}`).set(auth(admin))).body.data.lines[0].qtyReceived).toBe(50);
     expect((await api().get('/api/v1/purchase-orders?status=received').set(auth(admin))).body.meta.total).toBe(1);
     expect((await api().delete(`/api/v1/suppliers/${sup.id}`).set(auth(admin))).status).toBe(409);

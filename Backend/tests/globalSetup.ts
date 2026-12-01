@@ -17,4 +17,15 @@ export default function setup() {
     env: { ...process.env, ...env, NODE_ENV: 'test' },
     stdio: 'pipe',
   });
+  // Cloud sync tests (tests/cloud-sync.test.ts) use a second database as the cloud.
+  if (env.CLOUD_TEST_DATABASE_URL) {
+    if (!/\/[^/?]+_cloud_test(\?|$)/.test(env.CLOUD_TEST_DATABASE_URL)) {
+      throw new Error('.env.test CLOUD_TEST_DATABASE_URL must point to a database whose name ends with "_cloud_test"');
+    }
+    execSync('npx prisma migrate deploy', {
+      cwd: path.resolve(__dirname, '..'),
+      env: { ...process.env, ...env, DATABASE_URL: env.CLOUD_TEST_DATABASE_URL, NODE_ENV: 'test' },
+      stdio: 'pipe',
+    });
+  }
 }

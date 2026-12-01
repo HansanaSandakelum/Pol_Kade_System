@@ -1,8 +1,9 @@
 import { app, BrowserWindow, dialog, ipcMain, screen, shell } from 'electron';
 import fs from 'node:fs';
 import path from 'node:path';
-import { IPC, type FileFilter, type LocalConfig } from '@shared/types/ipc';
+import { DEFAULT_CONFIG, IPC, type FileFilter, type LocalConfig } from '@shared/types/ipc';
 import { isValidConfig, loadConfig, saveConfig } from '../services/configStore';
+import { serverInfo, startServer } from '../services/server';
 import { logError } from '../services/logger';
 
 const validFilters = (f: unknown): FileFilter[] =>
@@ -17,12 +18,16 @@ export function registerAppIpc(getMain: () => BrowserWindow | null) {
   ipcMain.handle(IPC.configAll, () => loadConfig());
   ipcMain.handle(IPC.configSet, (_e, key: unknown, value: unknown) => {
     if (!isValidConfig(key, value)) throw new Error(`Invalid setting ${String(key)}`);
+    // Typing a server address turns the installer's automatic address off; "Reset to default" turns it back on.
+    if (key === 'backendUrl') saveConfig('backendUrlAuto', value === DEFAULT_CONFIG.backendUrl);
     saveConfig(key, value as never);
     if (key === 'startOnLogin') app.setLoginItemSettings({ openAtLogin: value === true });
     if (key === 'kiosk') getMain()?.setKiosk(value === true);
   });
 
   ipcMain.handle(IPC.appVersion, () => app.getVersion());
+  ipcMain.handle(IPC.serverInfo, () => serverInfo());
+  ipcMain.handle(IPC.serverStart, () => startServer());
   ipcMain.on(IPC.appFullscreen, () => {
     const w = getMain();
     if (w) w.setFullScreen(!w.isFullScreen());

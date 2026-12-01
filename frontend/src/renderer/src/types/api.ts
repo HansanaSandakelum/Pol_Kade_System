@@ -110,6 +110,8 @@ export interface Settings {
   targets: { dailySales: Money; monthlySales: Money };
   paymentMethods: { method: PaymentMethod; enabled: boolean; opensDrawer: boolean }[];
   receipt: { showLogo: boolean; showBarcode: boolean; showSavings: boolean; header: string; printCreditSlip: boolean; requireSignature: boolean };
+  /** Cloud sync: minutes between automatic syncs. */
+  sync?: { intervalMinutes: number };
 }
 
 export interface Health {
@@ -120,7 +122,49 @@ export interface Health {
   maintenance: boolean;
   maintenanceReason: string | null;
   lastBackupAt: string | null;
+  /** shop mode only: cloud sync summary (docs/SYNC.md). */
+  sync?: { paired: boolean; lastSuccessAt: string | null; stale: boolean } | null;
+  /** restore from the cloud: progress while running, then the result */
+  restore?: RestoreProgress | null;
   warnings: string[];
+}
+
+/** Restore this PC from the cloud (reported by GET /health). */
+export interface RestoreProgress {
+  state: 'idle' | 'running' | 'done' | 'failed';
+  step: string;
+  table: string | null;
+  rowsDone: number;
+  rowsTotal: number;
+  startedAt: string | null;
+  finishedAt: string | null;
+  error: string | null;
+  safetyBackup: string | null;
+}
+
+/** GET /sync/status — cloud sync of this PC. */
+export interface SyncStatus {
+  paired: boolean;
+  cloudUrl: string | null;
+  /** changes waiting to be sent */
+  pending: number;
+  oldestPendingAt: string | null;
+  lastAttemptAt: string | null;
+  /** everything that was waiting when this sync began reached the cloud */
+  lastSuccessAt: string | null;
+  lastError: string | null;
+  pushedTotal: number;
+  snapshotQueuedAt: string | null;
+  /** paired, but nothing reached the cloud for 24 h */
+  stale: boolean;
+  agent: { running: boolean; nextRunAt: string | null; consecutiveFailures: number; lastErrorCode: string | null };
+}
+
+export interface SyncPushResult {
+  batches: number;
+  pushedOps: number;
+  remaining: number;
+  done: boolean;
 }
 
 // ── Catalog ──
@@ -663,6 +707,7 @@ export interface Grn {
   grnNo: string;
   supplierId: ID;
   poId: ID | null;
+  poNo?: string | null;
   invoiceNo: string | null;
   invoiceDate: string | null;
   dueDate: string | null;

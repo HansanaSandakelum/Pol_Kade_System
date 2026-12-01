@@ -27,7 +27,7 @@ export async function supplierLedger(
 
 export interface SupplierPaymentBody {
   amount: number;
-  method: 'cash' | 'card' | 'bank' | 'qr';
+  method: 'cash' | 'card' | 'bank' | 'cheque' | 'qr';
   reference?: string;
   note?: string;
   sessionId?: string;

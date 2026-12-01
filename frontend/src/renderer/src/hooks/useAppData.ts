@@ -3,9 +3,11 @@ import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { authApi } from '@renderer/api/auth';
 import { settingsApi } from '@renderer/api/backoffice';
 import { sessionsApi } from '@renderer/api/sessions';
+import { syncApi } from '@renderer/api/sync';
 import { useAuthStore } from '@renderer/stores/authStore';
 import { useConnectionStore } from '@renderer/stores/connectionStore';
 import { setMoneyFormat } from '@renderer/lib/money';
+import { toast } from '@renderer/stores/toastStore';
 import type { Settings } from '@renderer/types/api';
 
 /** Server settings (shop profile, credit rules, scale barcode format …). */
@@ -31,6 +33,18 @@ export function useHealthPolling() {
       try {
         const h = await authApi.health();
         useConnectionStore.getState().markOk(h);
+        // A restore from the cloud finished: the data (users too) was replaced → log in again.
+        const conn = useConnectionStore.getState();
+        if (conn.restoreWatch && h.restore && (h.restore.state === 'done' || h.restore.state === 'failed')) {
+          conn.setRestoreWatch(false);
+          if (h.restore.state === 'done') {
+            toast.success('This PC was restored from the cloud', 'Log in again with your usual user name and password.');
+            useAuthStore.getState().logout('manual');
+            qc.clear();
+          } else {
+            toast.error('Restore from the cloud failed', h.restore.error ?? undefined);
+          }
+        }
         if (wasOffline.current) {
           wasOffline.current = false;
           void qc.invalidateQueries();
@@ -39,7 +53,8 @@ export function useHealthPolling() {
         useConnectionStore.getState().markFailure();
         wasOffline.current = true;
       }
-      if (!stop) timer = setTimeout(tick, useConnectionStore.getState().status === 'online' ? 10_000 : 3_000);
+      const c = useConnectionStore.getState();
+      if (!stop) timer = setTimeout(tick, c.maintenance || c.restoreWatch ? 1_500 : c.status === 'online' ? 10_000 : 3_000);
     };
     void tick();
     return () => {
@@ -80,4 +95,10 @@ export function useCurrentSession() {
     staleTime: 15_000,
     refetchInterval: 60_000,
   });
+}
+
+/** Cloud sync status of this PC (refreshed every 30 s; the backend syncs on its own every ~2 min). */
+export function useSyncStatus() {
+  const token = useAuthStore((s) => s.token);
+  return useQuery({ queryKey: ['sync', 'status'], queryFn: syncApi.status, enabled: !!token, refetchInterval: 30_000, staleTime: 10_000 });
 }

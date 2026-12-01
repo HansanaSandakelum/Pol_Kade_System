@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { Printer, ScanLine, Undo2, XCircle } from 'lucide-react';
+import { Eye, Printer, ScanLine, Undo2, XCircle } from 'lucide-react';
 import { Badge, Button, Checkbox, ConfirmDialog, EmptyState, Field, Input, Modal, NumberInput, Select, Spinner, StatusPill } from '@renderer/components/ui';
 import { salesApi } from '@renderer/api/sales';
 import { errorMessage } from '@renderer/api/client';
@@ -11,7 +11,7 @@ import { toast } from '@renderer/stores/toastStore';
 import { useCurrentSession, useSettingsData } from '@renderer/hooks/useAppData';
 import type { Sale } from '@renderer/types/api';
 import { saleReceiptHtml } from '../receipts/templates';
-import { openDrawer, printReceiptHtml } from '../receipts/print';
+import { openDrawer, previewReceipt, printReceiptHtml } from '../receipts/print';
 import { useSellUi } from './sellStore';
 
 export function ReturnsDialog() {
@@ -219,7 +219,8 @@ export function ShiftSalesDialog() {
   );
 }
 
-function SaleDetail({ id, onBack, onReturn }: { id: string; onBack: () => void; onReturn: (receiptNo: string) => void }) {
+/** One sale: lines, payments, View receipt, Reprint, Return (when given), Void. Also used by the Sales history page. */
+export function SaleDetail({ id, onBack, onReturn }: { id: string; onBack?: () => void; onReturn?: (receiptNo: string) => void }) {
   const qc = useQueryClient();
   const settings = useSettingsData();
   const cfg = useConfigStore((s) => s.config);
@@ -240,18 +241,23 @@ function SaleDetail({ id, onBack, onReturn }: { id: string; onBack: () => void; 
   const s = sale.data;
   return (
     <div>
-      <button onClick={onBack} className="mb-3 text-sm text-accent">
-        ← All sales
-      </button>
-      <div className="flex items-center gap-3">
+      {onBack && (
+        <button onClick={onBack} className="mb-3 text-sm text-accent">
+          ← All sales
+        </button>
+      )}
+      <div className="flex flex-wrap items-center gap-3">
         <h3 className="text-lg font-semibold">{s.receiptNo}</h3>
         <StatusPill status={s.status} />
         <span className="text-sm text-muted">{fmtDateTime(s.createdAt)}</span>
         <div className="flex-1" />
+        <Button variant="secondary" icon={<Eye className="h-4 w-4" />} onClick={() => settings && previewReceipt(saleReceiptHtml(s, settings, cfg.receiptWidthMm), `Receipt ${s.receiptNo}`)}>
+          View receipt
+        </Button>
         <Button variant="secondary" icon={<Printer className="h-4 w-4" />} onClick={() => settings && void printReceiptHtml(saleReceiptHtml(s, settings, cfg.receiptWidthMm))}>
           Reprint
         </Button>
-        {s.status !== 'voided' && (
+        {onReturn && s.status !== 'voided' && (
           <Button variant="secondary" icon={<Undo2 className="h-4 w-4" />} onClick={() => onReturn(s.receiptNo)}>
             Return
           </Button>

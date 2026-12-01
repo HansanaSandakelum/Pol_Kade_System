@@ -53,6 +53,8 @@ export const SettingsSchema = z.object({
   discounts: z.object({ cashierMaxPercent: z.number().min(0).max(100).default(5) }).default({}),
   cashVarianceAlertCents: z.number().int().min(0).default(50000),
   security: z.object({ idleLockMinutes: z.number().int().min(1).default(5) }).default({}),
+  /** Cloud sync (docs/SYNC.md): minutes between automatic syncs while connected. */
+  sync: z.object({ intervalMinutes: z.number().int().min(1).max(60).default(2) }).default({}),
   backup: z
     .object({
       enabled: z.boolean().default(true),

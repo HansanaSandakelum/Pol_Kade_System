@@ -2,6 +2,8 @@
 
 export interface LocalConfig {
   backendUrl: string;
+  /** use the address the installer wrote (%ProgramData%GrocerEaseuntime.json); false once someone types another one */
+  backendUrlAuto: boolean;
   registerCode: string;
   receiptPrinter: string;
   receiptWidthMm: 58 | 80;
@@ -16,6 +18,7 @@ export interface LocalConfig {
 
 export const DEFAULT_CONFIG: LocalConfig = {
   backendUrl: 'http://localhost:5050',
+  backendUrlAuto: true,
   registerCode: 'TILL-1',
   receiptPrinter: '',
   receiptWidthMm: 80,
@@ -58,6 +61,18 @@ export interface CustomerDisplayPayload {
   message?: string;
 }
 
+/** The shop server installed by the one-.exe installer (runtime.json + the two Windows services). */
+export interface ServerInfo {
+  apiUrl: string;
+  version: string;
+  /** installed as Windows services (false in a development / test install) */
+  services: boolean;
+  dataDir: string;
+  /** Windows service states: RUNNING, STOPPED, … or null when not registered */
+  database: string | null;
+  api: string | null;
+}
+
 export interface PosBridge {
   printer: {
     list(): Promise<PrinterInfo[]>;
@@ -92,6 +107,12 @@ export interface PosBridge {
     saveAs(data: Uint8Array, defaultName: string, filters: FileFilter[]): Promise<string | null>;
     openFile(filters: FileFilter[]): Promise<{ name: string; data: Uint8Array } | null>;
   };
+  server: {
+    /** null when this PC has no installed shop server (e.g. development) */
+    info(): Promise<ServerInfo | null>;
+    /** start the database and API services (allowed for signed-in users — no admin prompt) */
+    start(): Promise<{ ok: boolean; message: string }>;
+  };
 }
 
 export const IPC = {
@@ -117,4 +138,6 @@ export const IPC = {
   appDisplays: 'app:displays',
   filesSaveAs: 'files:saveAs',
   filesOpen: 'files:open',
+  serverInfo: 'server:info',
+  serverStart: 'server:start',
 } as const;

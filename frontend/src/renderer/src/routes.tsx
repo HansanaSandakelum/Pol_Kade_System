@@ -5,6 +5,7 @@ import { EmptyState } from './components/ui';
 import { useAuthStore } from './stores/authStore';
 import { HomePage } from './features/dashboard/HomePage';
 import { SellPage } from './features/sell/SellPage';
+import { SalesHistoryPage } from './features/sales/SalesHistoryPage';
 import { CloseRegisterPage, XReportPage } from './features/session/SessionPages';
 import { CreditPage } from './features/credit/CreditPage';
 import { CustomersPage } from './features/customers/CustomersPage';
@@ -32,6 +33,7 @@ export function AppRoutes() {
           <Route path="sell" element={<Guard any={['sale.create']}><SellPage /></Guard>} />
           <Route path="register/close" element={<Guard any={['session.open_close']}><CloseRegisterPage /></Guard>} />
           <Route path="register/x-report" element={<Guard any={['session.open_close']}><XReportPage /></Guard>} />
+          <Route path="sales" element={<Guard any={['sale.reprint', 'reports.view_all', 'reports.view_own']}><SalesHistoryPage /></Guard>} />
           <Route path="credit" element={<Guard any={['credit.give', 'credit.receive_payment']}><CreditPage /></Guard>} />
           <Route path="customers" element={<Guard any={['customers.manage', 'credit.give']}><CustomersPage /></Guard>} />
           <Route path="catalog" element={<Guard any={['catalog.manage']}><CatalogPage /></Guard>} />
