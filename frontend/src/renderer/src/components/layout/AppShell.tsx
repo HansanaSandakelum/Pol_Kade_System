@@ -3,6 +3,7 @@ import { Outlet, useLocation } from 'react-router-dom';
 import { useUiStore } from '@renderer/stores/uiStore';
 import { cn } from '@renderer/lib/cn';
 import { Sidebar } from './Sidebar';
+import { ReceiptPreviewDialog } from '@renderer/features/receipts/ReceiptPreviewDialog';
 
 /** Turn the window's full screen on/off: Electron window when running as the app, the browser API otherwise. */
 export function setWindowFullscreen(on: boolean) {
@@ -32,6 +33,7 @@ export function AppShell() {
       <main className="h-full min-w-0 flex-1 overflow-y-auto">
         <Outlet />
       </main>
+      <ReceiptPreviewDialog />
     </div>
   );
 }

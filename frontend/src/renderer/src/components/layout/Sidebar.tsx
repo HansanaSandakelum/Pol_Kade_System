@@ -64,6 +64,7 @@ export function Sidebar() {
   const items: NavDef[] = [
     { to: '/', key: 'home', icon: Home },
     { to: '/sell', key: 'sell', icon: ShoppingCart, any: ['sale.create'] },
+    { to: '/sales', key: 'sales', icon: Receipt, any: ['sale.reprint', 'reports.view_all', 'reports.view_own'] },
     { to: '/credit', key: 'credit', icon: BookOpen, any: ['credit.give', 'credit.receive_payment'], badge: credit.data?.overdueCount },
     { to: '/reports', key: 'reporting', icon: BarChart3, any: ['reports.view_all', 'reports.view_own'] },
     { to: '/catalog', key: 'catalog', icon: Tags, any: ['catalog.manage'] },

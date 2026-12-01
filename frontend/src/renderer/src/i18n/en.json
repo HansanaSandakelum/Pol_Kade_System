@@ -1,8 +1,11 @@
 {
-  "app": { "name": "GrocerEase POS" },
+  "app": {
+    "name": "GrocerEase POS"
+  },
   "nav": {
     "home": "Home",
     "sell": "Sell",
+    "sales": "Sales history",
     "credit": "Credit",
     "reporting": "Reporting",
     "catalog": "Catalog",
