@@ -1,6 +1,7 @@
 import { useEffect, useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
-import { CloudDownload, Loader2, ServerCrash, Wrench } from 'lucide-react';
+import { CloudDownload, Loader2, Play, ServerCrash, Wrench } from 'lucide-react';
+import type { ServerInfo } from '@shared/types/ipc';
 import { Button, Input, Label } from '@renderer/components/ui';
 import { useConnectionStore } from '@renderer/stores/connectionStore';
 import { useConfigStore } from '@renderer/stores/configStore';
@@ -23,6 +24,27 @@ export function ConnectionGate({ children }: { children: ReactNode }) {
     const iv = setInterval(() => setNow(Date.now()), 1000);
     return () => clearInterval(iv);
   }, []);
+  // The shop server installed by the one-.exe installer (two Windows services): offer to start it.
+  const down = !everConnected && status !== 'online' && now - startedAt > 60_000;
+  const [server, setServer] = useState<ServerInfo | null>(null);
+  const [starting, setStarting] = useState(false);
+  const [startMsg, setStartMsg] = useState<string | null>(null);
+  useEffect(() => {
+    if (down && window.pos?.server) void window.pos.server.info().then(setServer, () => setServer(null));
+  }, [down]);
+  const startServer = async () => {
+    if (!window.pos?.server) return;
+    setStarting(true);
+    setStartMsg(null);
+    try {
+      const r = await window.pos.server.start();
+      setStartMsg(r.message);
+      if (r.ok) restartWaiting();
+      setServer(await window.pos.server.info());
+    } finally {
+      setStarting(false);
+    }
+  };
 
   if (maintenance) {
     if (restore?.state === 'running') {
@@ -62,18 +84,31 @@ export function ConnectionGate({ children }: { children: ReactNode }) {
   }
   return (
     <FullScreen icon={<ServerCrash className="h-10 w-10 text-danger" />} title={t('conn.down')} text={t('conn.downHint', { url: getBackendUrl() })}>
+      {server?.services && (
+        <p className="mb-4 text-[13px] text-sidebar-muted">
+          Database: {serviceWord(server.database)} · API: {serviceWord(server.api)}
+        </p>
+      )}
       <div className="flex justify-center gap-3">
-        <Button size="lg" onClick={restartWaiting}>
+        {server?.services && (
+          <Button size="lg" icon={<Play className="h-5 w-5" />} loading={starting} onClick={() => void startServer()}>
+            Start server
+          </Button>
+        )}
+        <Button size="lg" variant={server?.services ? 'secondary' : 'primary'} onClick={restartWaiting}>
           {t('conn.retry')}
         </Button>
         <Button size="lg" variant="secondary" onClick={() => setShowSettings(!showSettings)}>
           {t('conn.settings')}
         </Button>
       </div>
+      {startMsg && <p className="mt-4 text-[14px] text-white">{startMsg}</p>}
       {showSettings && <BackendUrlForm onSaved={restartWaiting} />}
     </FullScreen>
   );
 }
+
+const serviceWord = (s: string | null) => (s === null ? 'not installed' : s === 'RUNNING' ? 'running' : s === 'STOPPED' ? 'stopped' : s.toLowerCase().replace(/_/g, ' '));
 
 function BackendUrlForm({ onSaved }: { onSaved: () => void }) {
   const cfg = useConfigStore();
@@ -86,7 +121,7 @@ function BackendUrlForm({ onSaved }: { onSaved: () => void }) {
         <Button
           onClick={async () => {
             await cfg.set('backendUrl', url.replace(/\/+$/, ''));
-            setBaseUrl(url);
+            setBaseUrl(useConfigStore.getState().config.backendUrl);
             onSaved();
           }}
         >

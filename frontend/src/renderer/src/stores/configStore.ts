@@ -29,7 +29,8 @@ export const useConfigStore = create<ConfigState>((set, get) => ({
   },
   set: async (k, v) => {
     if (window.pos) await window.pos.config.set(k, v);
-    const next = { ...get().config, [k]: v };
+    // Read back from the main process: e.g. "Reset to default" gives the installer's address, not the default one.
+    const next = window.pos ? await window.pos.config.all() : { ...get().config, [k]: v };
     if (!window.pos) localStorage.setItem(LS_KEY, JSON.stringify(next));
     set({ config: next });
   },

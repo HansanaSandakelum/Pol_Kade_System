@@ -38,6 +38,10 @@ const pos: PosBridge = {
     saveAs: (data, defaultName, filters) => ipcRenderer.invoke(IPC.filesSaveAs, data, defaultName, filters),
     openFile: (filters) => ipcRenderer.invoke(IPC.filesOpen, filters),
   },
+  server: {
+    info: () => ipcRenderer.invoke(IPC.serverInfo),
+    start: () => ipcRenderer.invoke(IPC.serverStart),
+  },
 };
 
 contextBridge.exposeInMainWorld('pos', pos);

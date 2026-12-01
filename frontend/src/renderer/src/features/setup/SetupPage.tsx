@@ -691,10 +691,13 @@ function ConnectionSection() {
         <Button onClick={async () => {
           await cfg.set('backendUrl', url.replace(/\/+$/, ''));
           await cfg.set('registerCode', reg);
-          setBaseUrl(url);
+          // "Reset to default" gives back the address the installer chose — read what the app now uses.
+          const now = useConfigStore.getState().config.backendUrl;
+          setBaseUrl(now);
+          setUrl(now);
           toast.success('Saved for this PC');
         }}>Save</Button>
-        <Button variant="ghost" onClick={() => setUrl(DEFAULT_CONFIG.backendUrl)}>Reset to default</Button>
+        <Button variant="ghost" onClick={() => setUrl(DEFAULT_CONFIG.backendUrl)} title="Back to the address the installer set up">Reset to default</Button>
       </div>
       <p className="text-xs text-muted">API mode: live. The app talks only to the local GrocerEase POS API service.</p>
     </Section>
