@@ -23,6 +23,7 @@ import {
   type ColumnDef,
 } from '@renderer/components/ui';
 import { ProductPicker } from '@renderer/components/ProductPicker';
+import { ProductEditor } from '@renderer/features/catalog/ProductEditor';
 import { purchasesApi } from '@renderer/api/backoffice';
 import { errorMessage } from '@renderer/api/client';
 import { useProductIndex } from '@renderer/api/productIndex';
@@ -460,7 +461,7 @@ function PoDrawer({ id, onClose, onReceive, onChanged }: { id: string; onClose: 
 }
 
 // ───────── GRN ─────────
-type GrnLine = { productId: string; name: string; qty: number | null; free: number | null; cost: number | null; batchNo: string; expiry: string; newPrice: number | null };
+type GrnLine = { productId: string; name: string; qty: number | null; free: number | null; cost: number | null; batchNo: string; expiry: string; reorderLevel: number | null; newPrice: number | null };
 
 function GrnDialog({ po, onClose }: { po: PurchaseOrder | null; onClose: () => void }) {
   const qc = useQueryClient();
@@ -476,6 +477,7 @@ function GrnDialog({ po, onClose }: { po: PurchaseOrder | null; onClose: () => v
   const [paymentStepInitialized, setPaymentStepInitialized] = useState(false);
   const [printPaymentReceipt, setPrintPaymentReceipt] = useState(true);
   const [showPaymentErrors, setShowPaymentErrors] = useState(false);
+  const [creatingProduct, setCreatingProduct] = useState(false);
   const [step, setStep] = useState<'details' | 'payment'>('details');
   const [lines, setLines] = useState<GrnLine[] | null>(po ? null : []);
   const [key] = useState(() => crypto.randomUUID());
@@ -483,7 +485,7 @@ function GrnDialog({ po, onClose }: { po: PurchaseOrder | null; onClose: () => v
     setLines(
       full.data.lines
         .filter((l) => l.qtyOrdered > l.qtyReceived)
-        .map((l) => ({ productId: l.productId, name: l.product?.name ?? byId.get(l.productId)?.name ?? 'Product', qty: Math.round((l.qtyOrdered - l.qtyReceived) * 1000) / 1000, free: 0, cost: l.unitCost, batchNo: '', expiry: '', newPrice: null })),
+        .map((l) => ({ productId: l.productId, name: l.product?.name ?? byId.get(l.productId)?.name ?? 'Product', qty: Math.round((l.qtyOrdered - l.qtyReceived) * 1000) / 1000, free: 0, cost: l.unitCost, batchNo: '', expiry: '', reorderLevel: null, newPrice: null })),
     );
   }
   const ls = lines ?? [];
@@ -513,7 +515,7 @@ function GrnDialog({ po, onClose }: { po: PurchaseOrder | null; onClose: () => v
           discount: discount ?? 0,
           payments: payments.length ? payments : undefined,
           sessionId: hasCashPayment ? session.data?.id : undefined,
-          lines: receivedLines.map((l) => ({ productId: l.productId, qty: l.qty ?? 0, freeQty: l.free ?? 0, unitCost: l.cost ?? 0, batchNo: l.batchNo || undefined, expiryDate: l.expiry || undefined, newSellingPrice: l.newPrice ?? undefined })),
+          lines: receivedLines.map((l) => ({ productId: l.productId, qty: l.qty ?? 0, freeQty: l.free ?? 0, unitCost: l.cost ?? 0, batchNo: l.batchNo || undefined, expiryDate: l.expiry || undefined, reorderLevel: l.reorderLevel ?? undefined, newSellingPrice: l.newPrice ?? undefined })),
         },
         key,
       ),
@@ -533,6 +535,8 @@ function GrnDialog({ po, onClose }: { po: PurchaseOrder | null; onClose: () => v
       }
       void qc.invalidateQueries({ queryKey: ['grns'] });
       void qc.invalidateQueries({ queryKey: ['pos'] });
+      void qc.invalidateQueries({ queryKey: ['products'] });
+      void qc.invalidateQueries({ queryKey: ['inventory-stock'] });
       void useProductIndex.getState().refresh(true);
       onClose();
     },
@@ -603,8 +607,13 @@ function GrnDialog({ po, onClose }: { po: PurchaseOrder | null; onClose: () => v
             </Field>
           </div>
           {!po && (
-            <div className="mt-4">
-              <ProductPicker onPick={(p) => setLines((x) => ((x ?? []).some((l) => l.productId === p.id) ? x : [...(x ?? []), { productId: p.id, name: p.name, qty: 1, free: 0, cost: null, batchNo: '', expiry: '', newPrice: null }]))} />
+            <div className="mt-4 flex items-end gap-2">
+              <div className="min-w-0 flex-1">
+                <ProductPicker onPick={(p) => setLines((x) => ((x ?? []).some((l) => l.productId === p.id) ? x : [...(x ?? []), { productId: p.id, name: p.name, qty: 1, free: 0, cost: null, batchNo: '', expiry: '', reorderLevel: null, newPrice: null }]))} />
+              </div>
+              <Button variant="secondary" icon={<Plus className="h-4 w-4" />} onClick={() => setCreatingProduct(true)}>
+                Add product
+              </Button>
             </div>
           )}
           {po && !lines ? (
@@ -619,6 +628,7 @@ function GrnDialog({ po, onClose }: { po: PurchaseOrder | null; onClose: () => v
                   <th className="w-32 text-right">Unit cost</th>
                   <th className="w-28">Batch</th>
                   <th className="w-36">Expiry</th>
+                  <th className="w-28 text-right">Reorder level</th>
                   <th className="w-32 text-right">New price</th>
                   <th className="w-28 text-right">Line</th>
                   <th className="w-6" />
@@ -636,6 +646,7 @@ function GrnDialog({ po, onClose }: { po: PurchaseOrder | null; onClose: () => v
                     <td className="pl-1"><MoneyInput value={l.cost} onChange={(v) => upd(l.productId, { cost: v })} /></td>
                     <td className="pl-1"><Input value={l.batchNo} onChange={(e) => upd(l.productId, { batchNo: e.target.value })} /></td>
                     <td className="pl-1"><Input type="date" value={l.expiry} onChange={(e) => upd(l.productId, { expiry: e.target.value })} /></td>
+                    <td className="pl-1"><NumberInput value={l.reorderLevel} decimals={3} min={0} onChange={(v) => upd(l.productId, { reorderLevel: v })} /></td>
                     <td className="pl-1"><MoneyInput value={l.newPrice} onChange={(v) => upd(l.productId, { newPrice: v })} placeholder="keep" /></td>
                     <td className="text-right tabular-nums">{formatMoney(lineAmount(l.cost ?? 0, l.qty ?? 0))}</td>
                     <td className="pl-1">
@@ -665,6 +676,23 @@ function GrnDialog({ po, onClose }: { po: PurchaseOrder | null; onClose: () => v
             <p className="text-sm text-danger">{paymentError}</p>
           )}
         </div>
+      )}
+      {creatingProduct && (
+        <ProductEditor
+          productId="new"
+          defaultSupplierId={supplierId || undefined}
+          onClose={() => setCreatingProduct(false)}
+          onCreated={(product) =>
+            setLines((current) =>
+              (current ?? []).some((line) => line.productId === product.id)
+                ? current
+                : [
+                    ...(current ?? []),
+                    { productId: product.id, name: product.name, qty: 1, free: 0, cost: product.costPrice, batchNo: '', expiry: '', reorderLevel: product.reorderLevel, newPrice: null },
+                  ],
+            )
+          }
+        />
       )}
     </Modal>
   );
