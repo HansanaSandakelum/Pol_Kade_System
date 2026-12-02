@@ -40,6 +40,7 @@ route(grnsRouter, base, {
           unitCost: zCentsNonNeg,
           batchNo: z.string().max(64).optional(),
           expiryDate: zYmd.optional(),
+          reorderLevel: z.number().min(0).optional(),
           newSellingPrice: zCentsNonNeg.optional(),
         }),
       )

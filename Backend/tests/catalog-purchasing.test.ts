@@ -136,14 +136,16 @@ describe('catalog and purchasing', () => {
     const g1 = await api().post('/api/v1/grns').set(auth(admin)).send({ supplierId: sup.id, poId: po.id, invoiceNo: 'INV-1', discount: 5000, lines: [{ productId: p.id, qty: 20, unitCost: 21000 }] });
     expect(g1.status).toBe(201);
     expect(g1.body.data.total).toBe(420000 - 5000);
+    expect(Number((await prisma.product.findUniqueOrThrow({ where: { id: p.id } })).reorderLevel)).toBe(10);
     expect((await prisma.purchaseOrder.findUniqueOrThrow({ where: { id: po.id } })).status).toBe('partially_received');
     const paidGrn = await api().post('/api/v1/grns').set(auth(admin)).send({
       supplierId: sup.id,
       poId: po.id,
       payments: [{ amount: 60000, method: 'cash' }, { amount: 40000, method: 'card' }],
-      lines: [{ productId: p.id, qty: 30, unitCost: 21000 }],
+      lines: [{ productId: p.id, qty: 30, unitCost: 21000, reorderLevel: 12.5 }],
     });
     expect(paidGrn.status).toBe(201);
+    expect(Number((await prisma.product.findUniqueOrThrow({ where: { id: p.id } })).reorderLevel)).toBe(12.5);
     const splitPayments = await prisma.supplierPayment.findMany({ where: { supplierId: sup.id }, select: { amount: true, method: true } });
     expect(splitPayments).toEqual(expect.arrayContaining([{ amount: 60000n, method: 'cash' }, { amount: 40000n, method: 'card' }]));
     expect((await prisma.purchaseOrder.findUniqueOrThrow({ where: { id: po.id } })).status).toBe('received');
