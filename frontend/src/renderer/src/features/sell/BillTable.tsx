@@ -6,11 +6,14 @@ import { fmtQty } from '@renderer/lib/format';
 import { estimateLine, useCartStore } from '@renderer/stores/cartStore';
 import { Kbd } from './Kbd';
 import { useSellUi } from './sellStore';
+import { lineName, useNameLang, useProductsById } from '@renderer/lib/productNames';
 
 const COLS = 'grid-cols-[36px_minmax(0,1fr)_96px_76px_88px_110px_32px]';
 
 /** Bill lines as a keyboard-friendly table. ↑ ↓ select, + − qty, F4 qty, F5 discount, Del remove. */
 export function BillTable({ onAfterAction }: { onAfterAction: () => void }) {
+  const lang = useNameLang();
+  const byId = useProductsById();
   const { lines, selectedLineId, quote, select, removeLine } = useCartStore();
   const open = useSellUi((s) => s.open);
   const lastSale = useSellUi((s) => s.lastSale);
@@ -76,9 +79,15 @@ export function BillTable({ onAfterAction }: { onAfterAction: () => void }) {
               >
                 <span className={cn('flex h-9 w-9 items-center justify-center rounded-xl text-[12px] font-medium tabular-nums', sel ? 'bg-accent text-accent-ink' : 'bg-raised text-muted')}>{i + 1}</span>
                 <span className="min-w-0">
-                  <span className="block truncate font-medium text-ink" title={l.name}>
-                    {l.name}
-                  </span>
+                  {(() => {
+                    const n = lineName(byId, l.productId, l.name, lang);
+                    return (
+                      <span className="block truncate font-medium text-ink" title={n.sub ? `${n.main} — ${n.sub}` : n.main}>
+                        {n.main}
+                        {n.sub && <span className="ml-2 text-[11px] font-normal text-muted">{n.sub}</span>}
+                      </span>
+                    );
+                  })()}
                   <span className="block truncate text-[11px] text-muted">
                     {l.misc ? 'Misc item' : l.sku}
                     {l.priceOverride !== null && <span className="ml-1 text-warning">· price changed</span>}

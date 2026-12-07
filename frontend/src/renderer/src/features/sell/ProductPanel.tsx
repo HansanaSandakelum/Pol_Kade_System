@@ -12,6 +12,8 @@ import { categoriesApi } from '@renderer/api/catalog';
 import { useCartStore } from '@renderer/stores/cartStore';
 import type { IndexProduct } from '@renderer/types/api';
 import { useAddToCart } from './useAddToCart';
+import { ProductName } from '@renderer/components/ProductName';
+import { useNameLang } from '@renderer/lib/productNames';
 
 export interface ProductPanelHandle {
   focusSearch(): void;
@@ -19,6 +21,7 @@ export interface ProductPanelHandle {
 }
 
 export const ProductPanel = forwardRef<ProductPanelHandle, { onPayShortcut: () => void }>(function ProductPanel({ onPayShortcut }, ref) {
+  const lang = useNameLang();
   const { t } = useTranslation();
   const list = useProductIndex((s) => s.list);
   const lines = useCartStore((s) => s.lines);
@@ -134,7 +137,7 @@ export const ProductPanel = forwardRef<ProductPanelHandle, { onPayShortcut: () =
                 >
                   <ProductThumb url={p.imageUrl} size={36} />
                   <span className="min-w-0 flex-1">
-                    <span className="block truncate text-sm font-medium text-ink">{p.name}</span>
+                    <ProductName product={p} lang={lang} query={query} mainClass="block truncate text-sm font-medium text-ink" />
                     <span className="block text-[12px] text-muted">
                       {p.sku}
                       {p.barcodes[0] ? ` · ${p.barcodes[0].code}` : ''}
@@ -193,7 +196,7 @@ export const ProductPanel = forwardRef<ProductPanelHandle, { onPayShortcut: () =
                   <span className="shrink-0 rounded-full bg-danger-tint px-1.5 py-0.5 text-[10px] font-semibold text-danger">Out</span>
                 ) : null}
               </div>
-              <span className="mt-1 line-clamp-2 text-[14px] font-semibold leading-snug text-ink">{p.name}</span>
+              <ProductName product={p} lang={lang} mainClass="mt-1 line-clamp-2 text-[14px] font-semibold leading-snug text-ink" subClass="line-clamp-1 text-[11px] text-muted" />
               <div className="mt-auto flex items-end justify-between gap-1 pt-2">
                 <span className="text-[14px] font-bold tabular-nums text-ink">
                   {formatMoney(p.price)}

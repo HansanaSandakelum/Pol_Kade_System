@@ -64,20 +64,58 @@ export const useProductIndex = create<IndexState>((set, get) => ({
   },
 }));
 
-/** Ranked fuzzy search over name / SKU / barcode / PLU. */
+/**
+ * Text as compared by the search: Unicode-normalised, lower case, and without the invisible joiners
+ * (ZWJ / ZWNJ / zero-width space). Sinhala conjuncts such as ශ්‍රී are typed with or without a ZWJ
+ * depending on the keyboard — both spellings must find the same product.
+ */
+export const searchText = (s: string) => s.normalize('NFC').replace(/[\u200B-\u200D\u2060\uFEFF]/g, '').toLowerCase();
+
+/** English, Sinhala and Tamil names of a product, prepared once per product object. */
+const namesCache = new WeakMap<IndexProduct, string[]>();
+function searchNames(p: IndexProduct): string[] {
+  let n = namesCache.get(p);
+  if (!n) {
+    n = [p.name, p.nameSi, p.nameTa].filter((x): x is string => !!x && !!x.trim()).map(searchText);
+    namesCache.set(p, n);
+  }
+  return n;
+}
+
+/** How well one name matches: starts with the query > contains every word (earlier is better) > no match. */
+function nameScore(name: string, q: string, words: string[]): number {
+  if (name.startsWith(q)) return 500;
+  if (words.every((w) => name.includes(w))) return 300 - name.indexOf(words[0]);
+  return 0;
+}
+
+/**
+ * The Sinhala or Tamil name that matched the query, when the English name did not — shown under the
+ * product in search results, so the cashier sees why it was found. Null otherwise.
+ */
+export function matchedLocalName(p: IndexProduct, query: string): string | null {
+  const q = searchText(query.trim());
+  if (!q) return null;
+  const words = q.split(/\s+/);
+  if (nameScore(searchText(p.name), q, words) > 0) return null;
+  for (const local of [p.nameSi, p.nameTa]) {
+    if (local && nameScore(searchText(local), q, words) > 0) return local;
+  }
+  return null;
+}
+
+/** Ranked fuzzy search over the English / Sinhala / Tamil name, SKU, barcode and PLU. */
 export function searchIndex(list: IndexProduct[], query: string, limit = 30): IndexProduct[] {
-  const q = query.trim().toLowerCase();
+  const q = searchText(query.trim());
   if (!q) return [];
   const words = q.split(/\s+/);
   const scored: { p: IndexProduct; s: number }[] = [];
   for (const p of list) {
-    const name = p.name.toLowerCase();
     let s = 0;
     if (p.sku.toLowerCase() === q || p.barcodes.some((b) => b.code === q) || p.pluCode === q) s = 1000;
-    else if (name.startsWith(q)) s = 500;
-    else if (words.every((w) => name.includes(w))) s = 300 - name.indexOf(words[0]);
-    else if (p.sku.toLowerCase().includes(q)) s = 200;
-    else if (p.barcodes.some((b) => b.code.includes(q))) s = 100;
+    else s = Math.max(0, ...searchNames(p).map((n) => nameScore(n, q, words)));
+    if (s === 0 && p.sku.toLowerCase().includes(q)) s = 200;
+    else if (s === 0 && p.barcodes.some((b) => b.code.includes(q))) s = 100;
     if (s > 0) scored.push({ p, s: s + (p.isFavourite ? 5 : 0) });
   }
   return scored
