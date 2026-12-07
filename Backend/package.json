@@ -1,6 +1,6 @@
 {
   "name": "grocerease-pos-api",
-  "version": "1.0.3",
+  "version": "1.0.4",
   "description": "GrocerEase POS — local offline REST API (Node.js + PostgreSQL) for a single-till grocery shop",
   "private": true,
   "type": "commonjs",
