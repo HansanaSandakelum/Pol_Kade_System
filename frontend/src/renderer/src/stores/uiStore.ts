@@ -14,7 +14,13 @@ interface UiState {
   /** per-PC colour theme; light is the default */
   theme: Theme;
   setTheme(t: Theme): void;
+  /** Product names on the till, per cashier on this PC (user id → language); English when not set. */
+  productNames: Record<string, NameLang>;
+  setProductNames(userId: string, lang: NameLang): void;
 }
+
+/** en = English names; si / ta = Sinhala / Tamil names where a product has one (English otherwise). */
+export type NameLang = 'en' | 'si' | 'ta';
 
 export const useUiStore = create<UiState>()(
   persist(
@@ -27,10 +33,12 @@ export const useUiStore = create<UiState>()(
       setShortcutsOpen: (v) => set({ shortcutsOpen: v }),
       theme: 'light',
       setTheme: (theme) => set({ theme }),
+      productNames: {},
+      setProductNames: (userId, lang) => set({ productNames: { ...get().productNames, [userId]: lang } }),
     }),
     {
       name: 'gpos.ui',
-      partialize: (s) => ({ sidebarCollapsed: s.sidebarCollapsed, theme: s.theme, sellFocus: s.sellFocus }),
+      partialize: (s) => ({ sidebarCollapsed: s.sidebarCollapsed, theme: s.theme, sellFocus: s.sellFocus, productNames: s.productNames }),
       // v1: new light design — tills that only had the old dark default move to light once.
       version: 1,
       migrate: (persisted) => {

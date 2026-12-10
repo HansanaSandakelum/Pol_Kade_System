@@ -56,6 +56,8 @@ export async function listProducts(outletId: string, q: ProductListQuery) {
   if (q.search) {
     where.OR = [
       { name: { contains: q.search, mode: 'insensitive' } },
+      { nameSi: { contains: q.search } },
+      { nameTa: { contains: q.search } },
       { sku: { contains: q.search, mode: 'insensitive' } },
       { pluCode: q.search },
       { barcodes: { some: { code: q.search } } },

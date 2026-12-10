@@ -7,6 +7,8 @@ import { searchIndex, useProductIndex } from '@renderer/api/productIndex';
 import type { IndexProduct } from '@renderer/types/api';
 import { Kbd } from './Kbd';
 import { useAddToCart } from './useAddToCart';
+import { ProductName } from '@renderer/components/ProductName';
+import { useNameLang } from '@renderer/lib/productNames';
 
 const MAX_RESULTS = 8;
 
@@ -31,6 +33,7 @@ interface Props {
 
 /** Scan / search box. Enter adds the exact code, else the highlighted match. ↑ ↓ move in the dropdown. */
 export const QuickSearch = forwardRef<QuickSearchHandle, Props>(function QuickSearch({ onEmptyEnter, onOpenPicker }, ref) {
+  const lang = useNameLang();
   const list = useProductIndex((s) => s.list);
   const { addProduct, scan } = useAddToCart();
   const [query, setQuery] = useState('');
@@ -132,7 +135,7 @@ export const QuickSearch = forwardRef<QuickSearchHandle, Props>(function QuickSe
                   className={cn('grid w-full grid-cols-[1fr_auto_auto] items-center gap-4 rounded-2xl px-3 py-2.5 text-left text-[13px]', i === hi && 'bg-accent-tint', out && 'opacity-60')}
                 >
                   <span className="min-w-0">
-                    <span className="block truncate font-medium text-ink">{p.name}</span>
+                    <ProductName product={p} lang={lang} query={clean} mainClass="block truncate font-medium text-ink" subClass="block truncate text-[12px] text-ink/70" />
                     <span className="block truncate text-[11px] text-muted">
                       {p.sku}
                       {p.barcodes[0] ? ` · ${p.barcodes[0].code}` : ''}

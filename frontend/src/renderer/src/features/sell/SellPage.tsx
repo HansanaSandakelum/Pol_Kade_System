@@ -30,6 +30,8 @@ import { SELL_SHORTCUTS } from './quickShortcuts';
 import { useSellUi } from './sellStore';
 import { useAddToCart } from './useAddToCart';
 import { useLiveQuote } from './useQuote';
+import { useNameLang, useSetNameLang } from '@renderer/lib/productNames';
+import type { NameLang } from '@renderer/stores/uiStore';
 
 export function SellPage() {
   const session = useCurrentSession();
@@ -264,6 +266,7 @@ function SellScreen({ session }: { session: RegisterSession }) {
         <IconPill label="Keyboard shortcuts (F1)" onClick={() => useUiStore.getState().setShortcutsOpen(true)}>
           <Keyboard className="h-4 w-4" />
         </IconPill>
+        <NameLangSwitch />
         {sellFocus && (
           <IconPill label="Lock the till" onClick={() => useAuthStore.getState().lock()}>
             <Lock className="h-4 w-4" />
@@ -344,5 +347,34 @@ function IconPill({ label, onClick, disabled, danger, children }: { label: strin
     >
       {children}
     </button>
+  );
+}
+
+/** Product names on the till in English, Sinhala or Tamil — remembered per cashier on this PC. */
+function NameLangSwitch() {
+  const lang = useNameLang();
+  const setLang = useSetNameLang();
+  const options: { value: NameLang; label: string; title: string }[] = [
+    { value: 'en', label: 'EN', title: 'Product names in English' },
+    { value: 'si', label: 'සිං', title: 'නිෂ්පාදන නම් සිංහලෙන් (Product names in Sinhala)' },
+    { value: 'ta', label: 'த', title: 'பொருள் பெயர்கள் தமிழில் (Product names in Tamil)' },
+  ];
+  return (
+    <div role="radiogroup" aria-label="Product name language" className="flex h-11 shrink-0 items-center gap-0.5 rounded-full bg-card p-1">
+      {options.map((o) => (
+        <button
+          key={o.value}
+          type="button"
+          role="radio"
+          aria-checked={lang === o.value}
+          tabIndex={-1}
+          title={o.title}
+          onClick={() => setLang(o.value)}
+          className={cn('h-9 min-w-9 rounded-full px-2.5 text-[13px] font-semibold transition-colors', lang === o.value ? 'bg-accent text-accent-ink' : 'text-muted hover:bg-accent-tint hover:text-ink')}
+        >
+          {o.label}
+        </button>
+      ))}
+    </div>
   );
 }

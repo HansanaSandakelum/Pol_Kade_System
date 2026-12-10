@@ -13,12 +13,15 @@ import { Kbd } from './Kbd';
 import { parseQtyPrefix } from './QuickSearch';
 import { useSellUi } from './sellStore';
 import { useAddToCart } from './useAddToCart';
+import { ProductName } from '@renderer/components/ProductName';
+import { useNameLang } from '@renderer/lib/productNames';
 
 const PAGE_STEP = 8;
 const MAX_ROWS = 300;
 
 /** F2 item list: filter by typing, ↑ ↓ choose, Enter add, Ctrl+← → category. Items already on the bill are marked. */
 export function ItemPickerDialog() {
+  const lang = useNameLang();
   const { dialog, pickerQuery, close } = useSellUi();
   const isOpen = dialog === 'picker';
   const list = useProductIndex((s) => s.list);
@@ -209,7 +212,7 @@ export function ItemPickerDialog() {
                       ) : null}
                     </td>
                     <td className={cn('truncate px-3 py-1.5 text-ink', billQty > 0 ? 'font-bold' : 'font-semibold')}>
-                      {p.name}
+                      <ProductName product={p} lang={lang} query={query} mainClass="" subClass="ml-2 text-[12px] font-normal text-muted" />
                       {p.soldByWeight && <Scale className="ml-1.5 inline h-3.5 w-3.5 text-info" />}
                     </td>
                     <td className="truncate px-3 py-1.5 font-mono text-[11px] text-muted">
