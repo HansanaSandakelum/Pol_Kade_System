@@ -26,8 +26,11 @@ import { estimateLine, useCartStore } from '@renderer/stores/cartStore';
 import { useSettingsData } from '@renderer/hooks/useAppData';
 import type { CreditSnapshot } from '@renderer/types/api';
 import { useSellUi } from './sellStore';
+import { lineName, useNameLang, useProductsById } from '@renderer/lib/productNames';
 
 export function CartPanel({ onPay, onReprint, credit }: { onPay: () => void; onReprint: () => void; credit: CreditSnapshot | null }) {
+  const lang = useNameLang();
+  const byId = useProductsById();
   const { t } = useTranslation();
   const settings = useSettingsData();
   const { lines, customer, cartDiscount, selectedLineId, quote, select, changeQty, removeLine } = useCartStore();
@@ -116,7 +119,15 @@ export function CartPanel({ onPay, onReprint, credit }: { onPay: () => void; onR
               >
                 <span className={cn('mt-0.5 flex h-6 w-6 shrink-0 items-center justify-center rounded-full text-[11px] font-bold tabular-nums', sel ? 'bg-accent text-accent-ink' : 'bg-ink/[0.08] text-muted')}>{i + 1}</span>
                 <div className="min-w-0 flex-1">
-                  <p className="truncate text-sm font-semibold text-ink">{l.name}</p>
+                  {(() => {
+                    const n = lineName(byId, l.productId, l.name, lang);
+                    return (
+                      <>
+                        <p className="truncate text-sm font-semibold text-ink">{n.main}</p>
+                        {n.sub && <p className="truncate text-[11px] text-muted">{n.sub}</p>}
+                      </>
+                    );
+                  })()}
                   <p className="text-[12px] text-muted tabular-nums">
                     {fmtQty(l.qty, l.soldByWeight ? l.unit : null)} × {formatMoney(ql?.unitPrice ?? l.priceOverride ?? l.listPrice)}
                     {l.priceOverride !== null && <span className="ml-1 text-warning">(price changed)</span>}

@@ -15,6 +15,7 @@ import { cn } from '@renderer/lib/cn';
 import { formatMoney } from '@renderer/lib/money';
 import { fmtDay, fmtQty } from '@renderer/lib/format';
 import { toast } from '@renderer/stores/toastStore';
+import type { Brand, Category, Product, Unit } from '@renderer/types/api';
 
 const schema = z.object({
   name: z.string().trim().min(2, 'Enter the product name (at least 2 letters)'),
@@ -36,6 +37,25 @@ const schema = z.object({
 type Form = z.infer<typeof schema>;
 type Flag = 'soldByWeight' | 'trackStock' | 'trackBatches' | 'creditAllowed' | 'isFavourite' | 'active';
 
+function unitCodeFor(name: string, usedCodes: string[] = []) {
+  const normalized = name.trim().normalize('NFKD').replace(/[\u0300-\u036f]/g, '').toUpperCase().replace(/[^A-Z0-9]+/g, '').slice(0, 10);
+  let hash = 0;
+  for (const character of name.trim()) hash = (hash * 31 + (character.codePointAt(0) ?? 0)) >>> 0;
+  const base = normalized || `U${hash.toString(36).toUpperCase()}`;
+  let code = base.slice(0, 10);
+  let suffix = 1;
+  while (usedCodes.some((used) => used.toLowerCase() === code.toLowerCase())) {
+    const tail = suffix.toString(36).toUpperCase();
+    code = `${base.slice(0, 10 - tail.length)}${tail}`;
+    suffix += 1;
+  }
+  return code;
+}
+
+function isProductSubmitTarget(target: EventTarget | null) {
+  return target instanceof Element && !!target.closest('[data-product-submit]');
+}
+
 /** A photo chosen before the product exists: uploaded right after the first save. */
 interface PendingPhoto {
   blob: Blob;
@@ -43,7 +63,17 @@ interface PendingPhoto {
   url: string;
 }
 
-export function ProductEditor({ productId, onClose }: { productId: string | 'new'; onClose: () => void }) {
+export function ProductEditor({
+  productId,
+  onClose,
+  onCreated,
+  defaultSupplierId,
+}: {
+  productId: string | 'new';
+  onClose: () => void;
+  onCreated?: (product: Product) => void;
+  defaultSupplierId?: string;
+}) {
   const qc = useQueryClient();
   const isNew = productId === 'new';
   const product = useQuery({ queryKey: ['product', productId], queryFn: () => productsApi.get(productId), enabled: !isNew });
@@ -56,7 +86,12 @@ export function ProductEditor({ productId, onClose }: { productId: string | 'new
   const [sellError, setSellError] = useState(false);
   const [reorder, setReorder] = useState<{ level: number | null; qty: number | null }>({ level: null, qty: null });
   const [barcodes, setBarcodes] = useState<{ code: string; packQty: number }[]>([]);
-  const [supplierIds, setSupplierIds] = useState<string[]>([]);
+  const [supplierIds, setSupplierIds] = useState<string[]>(() => defaultSupplierId ? [defaultSupplierId] : []);
+  const [categorySearch, setCategorySearch] = useState('');
+  const [brandSearch, setBrandSearch] = useState('');
+  const [unitSearch, setUnitSearch] = useState('');
+  const [unitCodeDraft, setUnitCodeDraft] = useState('');
+  const [unitDecimals, setUnitDecimals] = useState(0);
   const [photo, setPhoto] = useState<PendingPhoto | null>(null);
   const [langOpen, setLangOpen] = useState(false);
   const fileRef = useRef<HTMLInputElement>(null);
@@ -66,6 +101,52 @@ export function ProductEditor({ productId, onClose }: { productId: string | 'new
   });
   const flag = (k: Flag) => watch(k);
   const setFlag = (k: Flag, v: boolean) => setValue(k, v, { shouldDirty: true });
+  const categoryMatch = categories.data?.find((item) => item.name.toLowerCase() === categorySearch.trim().toLowerCase());
+  const brandMatch = brands.data?.find((item) => item.name.toLowerCase() === brandSearch.trim().toLowerCase());
+  const unitMatch = units.data?.find((item) => item.name.toLowerCase() === unitSearch.trim().toLowerCase() || item.code.toLowerCase() === unitSearch.trim().toLowerCase());
+  const categorySelected = categories.data?.find((item) => item.id === watch('categoryId'));
+  const brandSelected = brands.data?.find((item) => item.id === watch('brandId'));
+  const unitSelected = units.data?.find((item) => item.id === watch('unitId'));
+  const categoryInputValue = categorySearch || categorySelected?.name || '';
+  const brandInputValue = brandSearch || brandSelected?.name || '';
+  const unitInputValue = unitSearch || unitSelected?.name || '';
+
+  const createCategory = useMutation({
+    mutationFn: (name: string) => categoriesApi.create({ name }),
+    onSuccess: (created) => {
+      qc.setQueryData<Category[]>(['categories', 'all'], (old) => [...(old ?? []).filter((item) => item.id !== created.id), created]);
+      void qc.invalidateQueries({ queryKey: ['categories'] });
+      setValue('categoryId', created.id, { shouldDirty: true });
+      setCategorySearch(created.name);
+      toast.success('Category added');
+    },
+    onError: (e) => toast.error('Category not added', errorMessage(e)),
+  });
+  const createBrand = useMutation({
+    mutationFn: (name: string) => brandsApi.create({ name }),
+    onSuccess: (created) => {
+      qc.setQueryData<Brand[]>(['brands', 'all'], (old) => [...(old ?? []).filter((item) => item.id !== created.id), created]);
+      void qc.invalidateQueries({ queryKey: ['brands'] });
+      setValue('brandId', created.id, { shouldDirty: true });
+      setBrandSearch(created.name);
+      toast.success('Brand added');
+    },
+    onError: (e) => toast.error('Brand not added', errorMessage(e)),
+  });
+  const createUnit = useMutation({
+    mutationFn: (body: { name: string; code: string; decimals: number }) => unitsApi.create(body),
+    onSuccess: (created) => {
+      qc.setQueryData<Unit[]>(['units', 'all'], (old) => [...(old ?? []).filter((item) => item.id !== created.id), created]);
+      void qc.invalidateQueries({ queryKey: ['units'] });
+      setValue('unitId', created.id, { shouldDirty: true });
+      setUnitSearch(created.name);
+      setUnitCodeDraft(created.code);
+      setUnitDecimals(created.decimals);
+      toast.success('Unit added');
+    },
+    onError: (e) => toast.error('Unit not added', errorMessage(e)),
+  });
+  const catalogEntryPending = createCategory.isPending || createBrand.isPending || createUnit.isPending;
 
   useEffect(() => {
     const p = product.data;
@@ -139,23 +220,62 @@ export function ProductEditor({ productId, onClose }: { productId: string | 'new
       }
       return saved;
     },
-    onSuccess: () => {
+    onSuccess: (saved) => {
       toast.success(isNew ? 'Product added' : 'Product saved');
       void qc.invalidateQueries({ queryKey: ['products'] });
       void qc.invalidateQueries({ queryKey: ['product'] });
       void useProductIndex.getState().refresh();
+      if (isNew) onCreated?.(saved);
       onClose();
     },
     onError: (e) => toast.error('Not saved', errorMessage(e)),
   });
 
   const submit = handleSubmit(
-    (v) => {
+    async (v) => {
       if (prices.sell === null || prices.sell <= 0) {
         setSellError(true);
         return toast.warning('Enter the selling price');
       }
-      save.mutate(v);
+      let categoryId = v.categoryId;
+      const categoryName = categorySearch.trim();
+      if (categoryName) {
+        const existing = categories.data?.find((item) => item.name.toLowerCase() === categoryName.toLowerCase());
+        if (existing) categoryId = existing.id;
+        else if (!categoryId) {
+          const created = await createCategory.mutateAsync(categoryName).catch(() => undefined);
+          if (!created) return;
+          categoryId = created.id;
+        }
+      }
+
+      let brandId = v.brandId;
+      const brandName = brandSearch.trim();
+      if (brandName) {
+        const existing = brands.data?.find((item) => item.name.toLowerCase() === brandName.toLowerCase());
+        if (existing) brandId = existing.id;
+        else if (!brandId) {
+          const created = await createBrand.mutateAsync(brandName).catch(() => undefined);
+          if (!created) return;
+          brandId = created.id;
+        }
+      }
+
+      let unitId = v.unitId;
+      const unitName = unitSearch.trim();
+      if (unitName) {
+        const existing = units.data?.find((item) => item.name.toLowerCase() === unitName.toLowerCase() || item.code.toLowerCase() === unitName.toLowerCase());
+        if (existing) unitId = existing.id;
+        else if (!unitId) {
+          const code = unitCodeDraft.trim() || unitCodeFor(unitName, units.data?.map((item) => item.code));
+          if (!code) return toast.warning('Unit not added', 'Enter a unit code.');
+          const created = await createUnit.mutateAsync({ name: unitName, code, decimals: unitDecimals }).catch(() => undefined);
+          if (!created) return;
+          unitId = created.id;
+        }
+      }
+
+      save.mutate({ ...v, categoryId, brandId, unitId });
     },
     () => prices.sell === null && setSellError(true),
   );
@@ -208,7 +328,7 @@ export function ProductEditor({ productId, onClose }: { productId: string | 'new
             <Button variant="secondary" onClick={onClose}>
               Cancel
             </Button>
-            <Button loading={save.isPending} onClick={() => void submit()}>
+            <Button data-product-submit loading={save.isPending || catalogEntryPending} onClick={() => void submit()}>
               {isNew ? 'Add product' : 'Save changes'}
             </Button>
           </div>
@@ -259,34 +379,105 @@ export function ProductEditor({ productId, onClose }: { productId: string | 'new
                   <Input autoFocus={isNew} placeholder="e.g. Anchor full cream milk powder 400g" invalid={!!formState.errors.name} {...register('name')} />
                 </Field>
                 <Field label="Category">
-                  <Select {...register('categoryId')}>
-                    <option value="">Choose a category</option>
-                    {categories.data?.map((c) => (
-                      <option key={c.id} value={c.id}>
-                        {c.name}
-                      </option>
-                    ))}
-                  </Select>
+                  <input type="hidden" {...register('categoryId')} />
+                  <Input
+                    list="product-categories"
+                    value={categoryInputValue}
+                    placeholder="Type or choose a category"
+                    disabled={categories.isLoading || createCategory.isPending}
+                    onChange={(e) => {
+                      const value = e.target.value;
+                      const match = categories.data?.find((item) => item.name.toLowerCase() === value.trim().toLowerCase());
+                      setCategorySearch(value);
+                      setValue('categoryId', match?.id ?? '', { shouldDirty: true });
+                    }}
+                    onBlur={(e) => {
+                      if (isProductSubmitTarget(e.relatedTarget)) return;
+                      const name = e.currentTarget.value.trim();
+                      if (!name || categories.isLoading || categories.data?.some((item) => item.name.toLowerCase() === name.toLowerCase()) || createCategory.isPending) return;
+                      createCategory.mutate(name);
+                    }}
+                  />
+                  <datalist id="product-categories">
+                    {categories.data?.map((c) => <option key={c.id} value={c.name} />)}
+                  </datalist>
+                  {categorySearch.trim() && !categoryMatch && <span className="text-xs text-muted">{createCategory.isPending ? 'Adding category to catalog…' : createCategory.isError ? 'Could not add category. Leave the field again to retry.' : 'Added to catalog when you leave this field.'}</span>}
                 </Field>
                 <Field label="Brand">
-                  <Select {...register('brandId')}>
-                    <option value="">No brand</option>
-                    {brands.data?.map((b) => (
-                      <option key={b.id} value={b.id}>
-                        {b.name}
-                      </option>
-                    ))}
-                  </Select>
+                  <input type="hidden" {...register('brandId')} />
+                  <Input
+                    list="product-brands"
+                    value={brandInputValue}
+                    placeholder="Type or choose a brand"
+                    disabled={brands.isLoading || createBrand.isPending}
+                    onChange={(e) => {
+                      const value = e.target.value;
+                      const match = brands.data?.find((item) => item.name.toLowerCase() === value.trim().toLowerCase());
+                      setBrandSearch(value);
+                      setValue('brandId', match?.id ?? '', { shouldDirty: true });
+                    }}
+                    onBlur={(e) => {
+                      if (isProductSubmitTarget(e.relatedTarget)) return;
+                      const name = e.currentTarget.value.trim();
+                      if (!name || brands.isLoading || brands.data?.some((item) => item.name.toLowerCase() === name.toLowerCase()) || createBrand.isPending) return;
+                      createBrand.mutate(name);
+                    }}
+                  />
+                  <datalist id="product-brands">
+                    {brands.data?.map((b) => <option key={b.id} value={b.name} />)}
+                  </datalist>
+                  {brandSearch.trim() && !brandMatch && <span className="text-xs text-muted">{createBrand.isPending ? 'Adding brand to catalog…' : createBrand.isError ? 'Could not add brand. Leave the field again to retry.' : 'Added to catalog when you leave this field.'}</span>}
                 </Field>
                 <Field label="Unit">
-                  <Select {...register('unitId')}>
-                    <option value="">Choose a unit</option>
-                    {units.data?.map((u) => (
-                      <option key={u.id} value={u.id}>
-                        {u.name} ({u.code})
-                      </option>
-                    ))}
-                  </Select>
+                  <input type="hidden" {...register('unitId')} />
+                  <div
+                    className="space-y-2"
+                    onBlurCapture={(e) => {
+                      const target = e.relatedTarget;
+                      if (target instanceof Node && e.currentTarget.contains(target)) return;
+                      if (isProductSubmitTarget(target)) return;
+                      const name = unitSearch.trim();
+                      if (!name || units.isLoading || units.data?.some((item) => item.name.toLowerCase() === name.toLowerCase() || item.code.toLowerCase() === name.toLowerCase()) || createUnit.isPending) return;
+                      const code = unitCodeDraft.trim() || unitCodeFor(name, units.data?.map((item) => item.code));
+                      if (!code) return toast.warning('Unit not added', 'Enter a unit code.');
+                      createUnit.mutate({ name, code, decimals: unitDecimals });
+                    }}
+                  >
+                    <Input
+                      list="product-units"
+                      value={unitInputValue}
+                      placeholder="Type or choose a unit"
+                      disabled={units.isLoading || createUnit.isPending}
+                      onChange={(e) => {
+                        const value = e.target.value;
+                        const match = units.data?.find((item) => item.name.toLowerCase() === value.trim().toLowerCase() || item.code.toLowerCase() === value.trim().toLowerCase());
+                        setUnitSearch(value);
+                        setUnitCodeDraft(unitCodeFor(value, units.data?.map((item) => item.code)));
+                        setValue('unitId', match?.id ?? '', { shouldDirty: true });
+                      }}
+                    />
+                    <datalist id="product-units">
+                      {units.data?.map((u) => <option key={u.id} value={u.name} />)}
+                    </datalist>
+                    {unitSearch.trim() && !unitMatch && (
+                      <>
+                        <div className="grid grid-cols-2 gap-2">
+                          <Field label="Unit code" required>
+                            <Input maxLength={10} value={unitCodeDraft} disabled={createUnit.isPending} onChange={(e) => setUnitCodeDraft(e.target.value.toUpperCase())} placeholder="e.g. KG" />
+                          </Field>
+                          <Field label="Quantity decimals">
+                            <Select value={unitDecimals} disabled={createUnit.isPending} onChange={(e) => setUnitDecimals(Number(e.target.value))}>
+                              <option value={0}>0</option>
+                              <option value={1}>1</option>
+                              <option value={2}>2</option>
+                              <option value={3}>3</option>
+                            </Select>
+                          </Field>
+                        </div>
+                        <span className="text-xs text-muted">{createUnit.isPending ? 'Adding unit to catalog…' : createUnit.isError ? 'Could not add unit. Leave these fields again to retry.' : 'Added to catalog when you leave these fields.'}</span>
+                      </>
+                    )}
+                  </div>
                 </Field>
                 <Field label="SKU / item code">
                   <Input placeholder={isNew ? 'Auto-generated if empty' : undefined} {...register('sku')} />

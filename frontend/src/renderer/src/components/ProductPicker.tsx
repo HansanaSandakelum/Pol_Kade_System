@@ -8,6 +8,7 @@ import { cn } from '@renderer/lib/cn';
 import { formatMoney } from '@renderer/lib/money';
 import { fmtQty } from '@renderer/lib/format';
 import type { IndexProduct } from '@renderer/types/api';
+import { LocalName } from '@renderer/components/LocalName';
 
 /**
  * Search-or-scan box that returns a product from the local catalogue cache,
@@ -78,6 +79,7 @@ export function ProductPicker({
               <ProductThumb url={p.imageUrl} size={30} />
               <span className="flex-1">
                 <span className="block text-sm font-medium">{p.name}</span>
+                <LocalName product={p} query={q} />
                 <span className="block text-[12px] text-muted">{p.sku}</span>
               </span>
               <span className="text-right text-[12px] text-muted">
@@ -243,6 +245,7 @@ function ProductBrowser({ onClose, onAdd }: { onClose: () => void; onAdd: (produ
                     <ProductThumb url={p.imageUrl} size={32} />
                     <span className="min-w-0 flex-1">
                       <span className="block truncate text-sm font-medium text-ink">{p.name}</span>
+                      <LocalName product={p} query={query} />
                       <span className="block truncate text-[12px] text-muted">{p.sku}</span>
                     </span>
                     <span className="w-24 text-right text-[13px] tabular-nums text-ink">{formatMoney(p.price)}</span>

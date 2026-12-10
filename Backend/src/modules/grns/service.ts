@@ -22,7 +22,7 @@ export interface GrnInput {
   paymentMethod?: 'cash' | 'card' | 'bank' | 'qr';
   payments?: { amount: number; method: 'cash' | 'card' | 'cheque' | 'bank' | 'qr'; reference?: string; note?: string }[];
   sessionId?: string;
-  lines: { productId: string; qty: number; freeQty?: number; unitCost: number; batchNo?: string; expiryDate?: string; newSellingPrice?: number }[];
+  lines: { productId: string; qty: number; freeQty?: number; unitCost: number; batchNo?: string; expiryDate?: string; reorderLevel?: number; newSellingPrice?: number }[];
 }
 
 export interface GrnPaymentInput {
@@ -114,9 +114,20 @@ export async function createGrn(actor: Actor, body: GrnInput) {
           if (b.grnLineId === null) await tx.stockBatch.update({ where: { id: b.id }, data: { unitCost: newCost } });
         }
         const priceUpdate = l.newSellingPrice !== undefined && BigInt(l.newSellingPrice) !== p.sellingPrice;
-        await tx.product.update({ where: { id: p.id }, data: { costPrice: newCost, ...(priceUpdate ? { sellingPrice: BigInt(l.newSellingPrice!) } : {}) } });
+        const reorderLevelUpdate = l.reorderLevel !== undefined && qstr(l.reorderLevel) !== qstr(p.reorderLevel.toString());
+        await tx.product.update({
+          where: { id: p.id },
+          data: {
+            costPrice: newCost,
+            ...(priceUpdate ? { sellingPrice: BigInt(l.newSellingPrice!) } : {}),
+            ...(reorderLevelUpdate ? { reorderLevel: qstr(l.reorderLevel!) } : {}),
+          },
+        });
         if (priceUpdate) {
           await audit(tx, actor, { action: 'product.price_change', entity: 'product', entityId: p.id, before: { sellingPrice: p.sellingPrice }, after: { sellingPrice: l.newSellingPrice, via: grnNo } });
+        }
+        if (reorderLevelUpdate) {
+          await audit(tx, actor, { action: 'product.reorder_level_change', entity: 'product', entityId: p.id, before: { reorderLevel: qstr(p.reorderLevel.toString()) }, after: { reorderLevel: qstr(l.reorderLevel!), via: grnNo } });
         }
         await tx.productSupplier.upsert({
           where: { productId_supplierId: { productId: p.id, supplierId: supplier.id } },

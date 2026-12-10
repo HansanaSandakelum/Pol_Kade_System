@@ -67,7 +67,7 @@ export const purchasesApi = {
       paymentMethod?: string;
       payments?: { amount: number; method: 'cash' | 'card' | 'cheque' | 'bank' | 'qr'; reference?: string; note?: string }[];
       sessionId?: string;
-      lines: { productId: string; qty: number; freeQty?: number; unitCost: number; batchNo?: string; expiryDate?: string; newSellingPrice?: number }[];
+      lines: { productId: string; qty: number; freeQty?: number; unitCost: number; batchNo?: string; expiryDate?: string; reorderLevel?: number; newSellingPrice?: number }[];
     },
     key: string,
   ) => post<Grn>('/grns', b, { headers: { 'Idempotency-Key': key } }),

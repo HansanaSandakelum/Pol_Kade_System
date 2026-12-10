@@ -23,6 +23,7 @@ import {
   type ColumnDef,
 } from '@renderer/components/ui';
 import { ProductPicker } from '@renderer/components/ProductPicker';
+import { ProductEditor } from '@renderer/features/catalog/ProductEditor';
 import { purchasesApi } from '@renderer/api/backoffice';
 import { errorMessage } from '@renderer/api/client';
 import { useProductIndex } from '@renderer/api/productIndex';
@@ -460,7 +461,7 @@ function PoDrawer({ id, onClose, onReceive, onChanged }: { id: string; onClose: 
 }
 
 // ───────── GRN ─────────
-type GrnLine = { productId: string; name: string; qty: number | null; free: number | null; cost: number | null; batchNo: string; expiry: string; newPrice: number | null };
+type GrnLine = { productId: string; name: string; qty: number | null; free: number | null; cost: number | null; batchNo: string; expiry: string; reorderLevel: number | null; newPrice: number | null };
 
 function GrnDialog({ po, onClose }: { po: PurchaseOrder | null; onClose: () => void }) {
   const qc = useQueryClient();
@@ -469,6 +470,8 @@ function GrnDialog({ po, onClose }: { po: PurchaseOrder | null; onClose: () => v
   const full = useQuery({ queryKey: ['po', po?.id], queryFn: () => purchasesApi.po(po!.id), enabled: !!po });
   const byId = useProductIndex((s) => s.byId);
   const [supplierId, setSupplierId] = useState(po?.supplierId ?? '');
+  const [supplierName, setSupplierName] = useState('');
+  const [savingSupplier, setSavingSupplier] = useState(false);
   const [invoiceNo, setInvoiceNo] = useState('');
   const [invoiceDate, setInvoiceDate] = useState('');
   const [discount, setDiscount] = useState<number | null>(0);
@@ -476,6 +479,7 @@ function GrnDialog({ po, onClose }: { po: PurchaseOrder | null; onClose: () => v
   const [paymentStepInitialized, setPaymentStepInitialized] = useState(false);
   const [printPaymentReceipt, setPrintPaymentReceipt] = useState(true);
   const [showPaymentErrors, setShowPaymentErrors] = useState(false);
+  const [creatingProduct, setCreatingProduct] = useState(false);
   const [step, setStep] = useState<'details' | 'payment'>('details');
   const [lines, setLines] = useState<GrnLine[] | null>(po ? null : []);
   const [key] = useState(() => crypto.randomUUID());
@@ -483,7 +487,7 @@ function GrnDialog({ po, onClose }: { po: PurchaseOrder | null; onClose: () => v
     setLines(
       full.data.lines
         .filter((l) => l.qtyOrdered > l.qtyReceived)
-        .map((l) => ({ productId: l.productId, name: l.product?.name ?? byId.get(l.productId)?.name ?? 'Product', qty: Math.round((l.qtyOrdered - l.qtyReceived) * 1000) / 1000, free: 0, cost: l.unitCost, batchNo: '', expiry: '', newPrice: null })),
+        .map((l) => ({ productId: l.productId, name: l.product?.name ?? byId.get(l.productId)?.name ?? 'Product', qty: Math.round((l.qtyOrdered - l.qtyReceived) * 1000) / 1000, free: 0, cost: l.unitCost, batchNo: '', expiry: '', reorderLevel: null, newPrice: null })),
     );
   }
   const ls = lines ?? [];
@@ -495,7 +499,25 @@ function GrnDialog({ po, onClose }: { po: PurchaseOrder | null; onClose: () => v
   const hasCashPayment = paymentDrafts.some((tender) => tender.method === 'cash' && (tender.amount ?? 0) > 0);
   const paymentError = grnTenderFormError(paymentDrafts, paidTotal, total, true);
   const upd = (id: string, patch: Partial<GrnLine>) => setLines((x) => (x ?? []).map((l) => (l.productId === id ? { ...l, ...patch } : l)));
-  const nextToPayment = () => {
+  const nextToPayment = async () => {
+    if (!po && !supplierId) {
+      const name = supplierName.trim();
+      if (!name) return;
+      setSavingSupplier(true);
+      try {
+        const matches = await purchasesApi.suppliers({ pageSize: 200, search: name });
+        const existing = matches.items.find((supplier) => supplier.name.trim().toLocaleLowerCase() === name.toLocaleLowerCase());
+        const supplier = existing ?? (await purchasesApi.createSupplier({ name }));
+        setSupplierId(supplier.id);
+        setSupplierName(supplier.name);
+        await qc.invalidateQueries({ queryKey: ['suppliers'] });
+      } catch (e) {
+        toast.error('Supplier not saved', errorMessage(e));
+        return;
+      } finally {
+        setSavingSupplier(false);
+      }
+    }
     if (!paymentStepInitialized) {
       setPaymentDrafts([newGrnTender('cash', total > 0 ? total : null)]);
       setPaymentStepInitialized(true);
@@ -513,7 +535,7 @@ function GrnDialog({ po, onClose }: { po: PurchaseOrder | null; onClose: () => v
           discount: discount ?? 0,
           payments: payments.length ? payments : undefined,
           sessionId: hasCashPayment ? session.data?.id : undefined,
-          lines: receivedLines.map((l) => ({ productId: l.productId, qty: l.qty ?? 0, freeQty: l.free ?? 0, unitCost: l.cost ?? 0, batchNo: l.batchNo || undefined, expiryDate: l.expiry || undefined, newSellingPrice: l.newPrice ?? undefined })),
+          lines: receivedLines.map((l) => ({ productId: l.productId, qty: l.qty ?? 0, freeQty: l.free ?? 0, unitCost: l.cost ?? 0, batchNo: l.batchNo || undefined, expiryDate: l.expiry || undefined, reorderLevel: l.reorderLevel ?? undefined, newSellingPrice: l.newPrice ?? undefined })),
         },
         key,
       ),
@@ -533,6 +555,8 @@ function GrnDialog({ po, onClose }: { po: PurchaseOrder | null; onClose: () => v
       }
       void qc.invalidateQueries({ queryKey: ['grns'] });
       void qc.invalidateQueries({ queryKey: ['pos'] });
+      void qc.invalidateQueries({ queryKey: ['products'] });
+      void qc.invalidateQueries({ queryKey: ['inventory-stock'] });
       void useProductIndex.getState().refresh(true);
       onClose();
     },
@@ -563,7 +587,7 @@ function GrnDialog({ po, onClose }: { po: PurchaseOrder | null; onClose: () => v
             {step === 'payment' && <> · Due {formatMoney(Math.max(total - paidTotal, 0))}</>}
           </span>
           {step === 'details' ? (
-            <Button disabled={!supplierId || !receivedLines.length || total < 0} onClick={nextToPayment}>
+            <Button loading={savingSupplier} disabled={(!supplierId && !supplierName.trim()) || !receivedLines.length || total < 0} onClick={nextToPayment}>
               Next
             </Button>
           ) : (
@@ -583,14 +607,27 @@ function GrnDialog({ po, onClose }: { po: PurchaseOrder | null; onClose: () => v
         <>
           <div className="grid grid-cols-5 gap-4">
             <Field label="Supplier" required className="col-span-2">
-              <Select value={supplierId} onChange={(e) => setSupplierId(e.target.value)} disabled={!!po}>
-                <option value="">Choose…</option>
-                {suppliers.data?.items.map((s) => (
-                  <option key={s.id} value={s.id}>
-                    {s.name}
-                  </option>
-                ))}
-              </Select>
+              {po ? (
+                <Input value={full.data?.supplier?.name ?? suppliers.data?.items.find((supplier) => supplier.id === supplierId)?.name ?? ''} disabled />
+              ) : (
+                <>
+                  <Input
+                    list="grn-suppliers"
+                    value={supplierName}
+                    onChange={(e) => {
+                      const name = e.target.value;
+                      setSupplierName(name);
+                      const match = suppliers.data?.items.find((supplier) => supplier.name.trim().toLocaleLowerCase() === name.trim().toLocaleLowerCase());
+                      setSupplierId(match?.id ?? '');
+                    }}
+                    maxLength={150}
+                    placeholder="Choose or type a supplier name"
+                  />
+                  <datalist id="grn-suppliers">
+                    {suppliers.data?.items.map((supplier) => <option key={supplier.id} value={supplier.name} />)}
+                  </datalist>
+                </>
+              )}
             </Field>
             <Field label="Invoice no.">
               <Input value={invoiceNo} onChange={(e) => setInvoiceNo(e.target.value)} />
@@ -603,8 +640,13 @@ function GrnDialog({ po, onClose }: { po: PurchaseOrder | null; onClose: () => v
             </Field>
           </div>
           {!po && (
-            <div className="mt-4">
-              <ProductPicker onPick={(p) => setLines((x) => ((x ?? []).some((l) => l.productId === p.id) ? x : [...(x ?? []), { productId: p.id, name: p.name, qty: 1, free: 0, cost: null, batchNo: '', expiry: '', newPrice: null }]))} />
+            <div className="mt-4 flex items-end gap-2">
+              <div className="min-w-0 flex-1">
+                <ProductPicker onPick={(p) => setLines((x) => ((x ?? []).some((l) => l.productId === p.id) ? x : [...(x ?? []), { productId: p.id, name: p.name, qty: 1, free: 0, cost: null, batchNo: '', expiry: '', reorderLevel: null, newPrice: null }]))} />
+              </div>
+              <Button variant="secondary" icon={<Plus className="h-4 w-4" />} onClick={() => setCreatingProduct(true)}>
+                Add product
+              </Button>
             </div>
           )}
           {po && !lines ? (
@@ -619,6 +661,7 @@ function GrnDialog({ po, onClose }: { po: PurchaseOrder | null; onClose: () => v
                   <th className="w-32 text-right">Unit cost</th>
                   <th className="w-28">Batch</th>
                   <th className="w-36">Expiry</th>
+                  <th className="w-28 text-right">Reorder level</th>
                   <th className="w-32 text-right">New price</th>
                   <th className="w-28 text-right">Line</th>
                   <th className="w-6" />
@@ -636,6 +679,7 @@ function GrnDialog({ po, onClose }: { po: PurchaseOrder | null; onClose: () => v
                     <td className="pl-1"><MoneyInput value={l.cost} onChange={(v) => upd(l.productId, { cost: v })} /></td>
                     <td className="pl-1"><Input value={l.batchNo} onChange={(e) => upd(l.productId, { batchNo: e.target.value })} /></td>
                     <td className="pl-1"><Input type="date" value={l.expiry} onChange={(e) => upd(l.productId, { expiry: e.target.value })} /></td>
+                    <td className="pl-1"><NumberInput value={l.reorderLevel} decimals={3} min={0} onChange={(v) => upd(l.productId, { reorderLevel: v })} /></td>
                     <td className="pl-1"><MoneyInput value={l.newPrice} onChange={(v) => upd(l.productId, { newPrice: v })} placeholder="keep" /></td>
                     <td className="text-right tabular-nums">{formatMoney(lineAmount(l.cost ?? 0, l.qty ?? 0))}</td>
                     <td className="pl-1">
@@ -665,6 +709,23 @@ function GrnDialog({ po, onClose }: { po: PurchaseOrder | null; onClose: () => v
             <p className="text-sm text-danger">{paymentError}</p>
           )}
         </div>
+      )}
+      {creatingProduct && (
+        <ProductEditor
+          productId="new"
+          defaultSupplierId={supplierId || undefined}
+          onClose={() => setCreatingProduct(false)}
+          onCreated={(product) =>
+            setLines((current) =>
+              (current ?? []).some((line) => line.productId === product.id)
+                ? current
+                : [
+                    ...(current ?? []),
+                    { productId: product.id, name: product.name, qty: 1, free: 0, cost: product.costPrice, batchNo: '', expiry: '', reorderLevel: product.reorderLevel, newPrice: null },
+                  ],
+            )
+          }
+        />
       )}
     </Modal>
   );

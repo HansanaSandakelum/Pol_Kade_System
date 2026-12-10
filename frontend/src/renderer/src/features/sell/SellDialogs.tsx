@@ -17,10 +17,13 @@ import { useSettingsData } from '@renderer/hooks/useAppData';
 import type { Discount, LookupResult } from '@renderer/types/api';
 import { useSellUi } from './sellStore';
 import { useAddToCart } from './useAddToCart';
+import { displayName, lineName, useNameLang, useProductsById } from '@renderer/lib/productNames';
 
 // ───────── Line editor (F2 qty, F4 discount) ─────────
 export function LineEditDialog() {
   const { dialog, lineFocus, close } = useSellUi();
+  const lang = useNameLang();
+  const byId = useProductsById();
   const { lines, selectedLineId, updateLine, removeLine } = useCartStore();
   const line = lines.find((l) => l.lineId === selectedLineId);
   const [tab, setTab] = useState<'qty' | 'price' | 'discount' | 'note'>(lineFocus);
@@ -77,7 +80,7 @@ export function LineEditDialog() {
     <Modal
       open
       onClose={close}
-      title={line.name}
+      title={lineName(byId, line.productId, line.name, lang).main}
       description={`${formatMoney(line.listPrice)}${line.soldByWeight ? ` / ${line.unit}` : ''}`}
       size="md"
       footer={
@@ -155,6 +158,7 @@ export function LineEditDialog() {
 // ───────── Weight entry for loose items ─────────
 export function WeightDialog() {
   const { dialog, weightProductId, close } = useSellUi();
+  const lang = useNameLang();
   const product = useProductIndex((s) => (weightProductId ? s.byId.get(weightProductId) : undefined));
   const { addProduct } = useAddToCart();
   const [unit, setUnit] = useState<'kg' | 'g'>('kg');
@@ -172,7 +176,7 @@ export function WeightDialog() {
     close();
   };
   return (
-    <Modal open onClose={close} title={`Weigh: ${product.name}`} description={`${formatMoney(product.price)} per ${product.unit ?? 'kg'}`} size="sm">
+    <Modal open onClose={close} title={`Weigh: ${displayName(product, lang).main}`} description={`${formatMoney(product.price)} per ${product.unit ?? 'kg'}`} size="sm">
       <SegmentedControl
         size="lg"
         value={unit}

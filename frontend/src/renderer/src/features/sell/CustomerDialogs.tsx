@@ -117,6 +117,8 @@ export function CustomerDialog() {
 }
 
 function NewCustomerForm({ onDone, onCancel }: { onDone: (c: Customer) => void; onCancel: () => void }) {
+  const settings = useSettingsData();
+  const [creditLimit, setCreditLimit] = useState<number | null>(null);
   const schema = z.object({ name: z.string().min(2, 'Name is required'), phone: z.string().trim().min(1, 'Mobile number is required').regex(phoneRe, '10 digits, e.g. 0771234567'), email: z.string().email().or(z.literal('')) });
   const { register, handleSubmit, formState } = useForm<z.infer<typeof schema>>({ resolver: zodResolver(schema), defaultValues: { name: '', phone: '', email: '' } });
   return (
@@ -124,7 +126,7 @@ function NewCustomerForm({ onDone, onCancel }: { onDone: (c: Customer) => void; 
       className="space-y-4"
       onSubmit={handleSubmit(async (v) => {
         try {
-          const c = await customersApi.create({ name: v.name, phone: v.phone.trim(), email: v.email || null });
+          const c = await customersApi.create({ name: v.name, phone: v.phone.trim(), email: v.email || null, creditLimit: creditLimit ?? undefined });
           toast.success('Customer added');
           onDone(c);
         } catch (e) {
@@ -132,7 +134,9 @@ function NewCustomerForm({ onDone, onCancel }: { onDone: (c: Customer) => void; 
         }
       })}
     >
-      <p className="rounded-lg bg-accent-tint px-3 py-2 text-sm text-accent-dark">Opens a credit account with the default limit. Use Quick credit (Ctrl+K) to set a different limit.</p>
+      <p className="rounded-lg bg-accent-tint px-3 py-2 text-sm text-accent-dark">
+        Every customer gets a credit account. Leave the limit empty to use the default {formatMoney(settings?.credit.defaultLimit)}.
+      </p>
       <Field label="Name" required error={formState.errors.name?.message}>
         <Input autoFocus {...register('name')} />
       </Field>
@@ -141,6 +145,9 @@ function NewCustomerForm({ onDone, onCancel }: { onDone: (c: Customer) => void; 
       </Field>
       <Field label="Email" error={formState.errors.email?.message}>
         <Input {...register('email')} />
+      </Field>
+      <Field label="Credit limit" hint={`Empty = default ${formatMoney(settings?.credit.defaultLimit)}`}>
+        <MoneyInput value={creditLimit} onChange={setCreditLimit} placeholder={formatMoney(settings?.credit.defaultLimit)} />
       </Field>
       <div className="flex justify-end gap-2">
         <Button variant="secondary" onClick={onCancel}>
