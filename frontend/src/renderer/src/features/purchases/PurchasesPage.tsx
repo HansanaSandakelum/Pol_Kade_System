@@ -470,6 +470,8 @@ function GrnDialog({ po, onClose }: { po: PurchaseOrder | null; onClose: () => v
   const full = useQuery({ queryKey: ['po', po?.id], queryFn: () => purchasesApi.po(po!.id), enabled: !!po });
   const byId = useProductIndex((s) => s.byId);
   const [supplierId, setSupplierId] = useState(po?.supplierId ?? '');
+  const [supplierName, setSupplierName] = useState('');
+  const [savingSupplier, setSavingSupplier] = useState(false);
   const [invoiceNo, setInvoiceNo] = useState('');
   const [invoiceDate, setInvoiceDate] = useState('');
   const [discount, setDiscount] = useState<number | null>(0);
@@ -497,7 +499,25 @@ function GrnDialog({ po, onClose }: { po: PurchaseOrder | null; onClose: () => v
   const hasCashPayment = paymentDrafts.some((tender) => tender.method === 'cash' && (tender.amount ?? 0) > 0);
   const paymentError = grnTenderFormError(paymentDrafts, paidTotal, total, true);
   const upd = (id: string, patch: Partial<GrnLine>) => setLines((x) => (x ?? []).map((l) => (l.productId === id ? { ...l, ...patch } : l)));
-  const nextToPayment = () => {
+  const nextToPayment = async () => {
+    if (!po && !supplierId) {
+      const name = supplierName.trim();
+      if (!name) return;
+      setSavingSupplier(true);
+      try {
+        const matches = await purchasesApi.suppliers({ pageSize: 200, search: name });
+        const existing = matches.items.find((supplier) => supplier.name.trim().toLocaleLowerCase() === name.toLocaleLowerCase());
+        const supplier = existing ?? (await purchasesApi.createSupplier({ name }));
+        setSupplierId(supplier.id);
+        setSupplierName(supplier.name);
+        await qc.invalidateQueries({ queryKey: ['suppliers'] });
+      } catch (e) {
+        toast.error('Supplier not saved', errorMessage(e));
+        return;
+      } finally {
+        setSavingSupplier(false);
+      }
+    }
     if (!paymentStepInitialized) {
       setPaymentDrafts([newGrnTender('cash', total > 0 ? total : null)]);
       setPaymentStepInitialized(true);
@@ -567,7 +587,7 @@ function GrnDialog({ po, onClose }: { po: PurchaseOrder | null; onClose: () => v
             {step === 'payment' && <> · Due {formatMoney(Math.max(total - paidTotal, 0))}</>}
           </span>
           {step === 'details' ? (
-            <Button disabled={!supplierId || !receivedLines.length || total < 0} onClick={nextToPayment}>
+            <Button loading={savingSupplier} disabled={(!supplierId && !supplierName.trim()) || !receivedLines.length || total < 0} onClick={nextToPayment}>
               Next
             </Button>
           ) : (
@@ -587,14 +607,27 @@ function GrnDialog({ po, onClose }: { po: PurchaseOrder | null; onClose: () => v
         <>
           <div className="grid grid-cols-5 gap-4">
             <Field label="Supplier" required className="col-span-2">
-              <Select value={supplierId} onChange={(e) => setSupplierId(e.target.value)} disabled={!!po}>
-                <option value="">Choose…</option>
-                {suppliers.data?.items.map((s) => (
-                  <option key={s.id} value={s.id}>
-                    {s.name}
-                  </option>
-                ))}
-              </Select>
+              {po ? (
+                <Input value={full.data?.supplier?.name ?? suppliers.data?.items.find((supplier) => supplier.id === supplierId)?.name ?? ''} disabled />
+              ) : (
+                <>
+                  <Input
+                    list="grn-suppliers"
+                    value={supplierName}
+                    onChange={(e) => {
+                      const name = e.target.value;
+                      setSupplierName(name);
+                      const match = suppliers.data?.items.find((supplier) => supplier.name.trim().toLocaleLowerCase() === name.trim().toLocaleLowerCase());
+                      setSupplierId(match?.id ?? '');
+                    }}
+                    maxLength={150}
+                    placeholder="Choose or type a supplier name"
+                  />
+                  <datalist id="grn-suppliers">
+                    {suppliers.data?.items.map((supplier) => <option key={supplier.id} value={supplier.name} />)}
+                  </datalist>
+                </>
+              )}
             </Field>
             <Field label="Invoice no.">
               <Input value={invoiceNo} onChange={(e) => setInvoiceNo(e.target.value)} />
