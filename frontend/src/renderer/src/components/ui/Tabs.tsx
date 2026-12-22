@@ -19,7 +19,7 @@ export function Tabs<T extends string>({ items, value, onChange, className }: { 
             aria-selected={t.value === value}
             onClick={() => onChange(t.value)}
             className={cn(
-              'flex h-9 shrink-0 items-center gap-2 whitespace-nowrap rounded-full px-4 text-[13px] font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent',
+              'flex h-8 shrink-0 items-center gap-2 whitespace-nowrap rounded-full px-3.5 text-[13px] font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent',
               t.value === value ? 'bg-primary text-primary-ink' : 'text-muted hover:bg-raised hover:text-ink',
             )}
           >

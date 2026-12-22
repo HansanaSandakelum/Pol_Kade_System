@@ -55,7 +55,7 @@ export function CreditPage() {
         <KpiStat label="New credit today" value={formatMoney(s?.newCreditToday.amount)} delta={`${s?.dueSoonCount ?? 0} due soon · ${s?.nearLimitCount ?? 0} near limit`} />
       </div>
       <Tabs
-        className="mb-5"
+        className="mb-3"
         value={tab}
         onChange={setTab}
         items={[

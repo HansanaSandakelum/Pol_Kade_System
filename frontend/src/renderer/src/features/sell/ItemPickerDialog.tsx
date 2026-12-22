@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
-import { Check, ChevronRight, Scale, Search } from 'lucide-react';
+import { Check, ChevronRight, Minus, Plus, Scale, Search } from 'lucide-react';
 import { Modal } from '@renderer/components/ui';
 import { cn } from '@renderer/lib/cn';
 import { formatMoney } from '@renderer/lib/money';
@@ -16,16 +16,18 @@ import { useAddToCart } from './useAddToCart';
 import { ProductName } from '@renderer/components/ProductName';
 import { useNameLang } from '@renderer/lib/productNames';
 
-const PAGE_STEP = 8;
+const PAGE_STEP = 15;
 const MAX_ROWS = 300;
 
-/** F2 item list: filter by typing, ↑ ↓ choose, Enter add, Ctrl+← → category. Items already on the bill are marked. */
+/** F2 item list: filter by typing, ↑ ↓ choose, Enter add, - take one off (empty search box), Ctrl+← → category. Items already on the bill are marked. */
 export function ItemPickerDialog() {
   const lang = useNameLang();
   const { dialog, pickerQuery, close } = useSellUi();
   const isOpen = dialog === 'picker';
   const list = useProductIndex((s) => s.list);
   const lines = useCartStore((s) => s.lines);
+  const changeQty = useCartStore((s) => s.changeQty);
+  const removeLine = useCartStore((s) => s.removeLine);
   const { addProduct } = useAddToCart();
   const categories = useQuery({ queryKey: ['categories', 'all'], queryFn: categoriesApi.all, staleTime: 300_000 });
   const [query, setQuery] = useState('');
@@ -89,6 +91,26 @@ export function ItemPickerDialog() {
     inputRef.current?.focus();
   };
 
+  /** Take one off the product's last line on the bill (0.1 for weighed items, like - on the bill). */
+  const takeOne = (p: IndexProduct | undefined) => {
+    if (!p) return;
+    const line = [...lines].reverse().find((l) => l.productId === p.id);
+    if (!line) {
+      setFeedback(`${p.name} is not on the bill`);
+      return;
+    }
+    const step = line.soldByWeight ? 0.1 : 1;
+    if (line.linePrice !== null || line.qty <= step) {
+      // a fixed-amount line (e.g. price-embedded scale barcode) cannot change its quantity: remove it
+      removeLine(line.lineId);
+      setFeedback(`${p.name} removed from the bill`);
+    } else {
+      changeQty(line.lineId, -step);
+      setFeedback(`Took ${fmtQty(step)} × ${p.name} off`);
+    }
+    inputRef.current?.focus();
+  };
+
   const moveCat = (dir: number) => {
     const i = cats.findIndex((c) => c.id === cat);
     setCat(cats[(i + dir + cats.length) % cats.length].id);
@@ -121,12 +143,16 @@ export function ItemPickerDialog() {
     } else if (e.key === 'Enter') {
       e.preventDefault();
       add(rows[hi]);
+    } else if (e.key === '-' && query === '') {
+      // only with an empty search box, so names like "coca-cola" can still be typed
+      e.preventDefault();
+      takeOne(rows[hi]);
     }
   };
 
   return (
-    <Modal open onClose={close} title="Item list" size="xl">
-      <div className="space-y-3">
+    <Modal open onClose={close} title="Item list" size="screen">
+      <div className="flex h-full flex-col gap-3">
         <div className="relative">
           <Search className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-muted" />
           <input
@@ -135,7 +161,7 @@ export function ItemPickerDialog() {
             value={query}
             onChange={(e) => setQuery(e.target.value)}
             onKeyDown={onKeyDown}
-            placeholder="Type to filter — ↑ ↓ choose · Enter add · 3* adds 3"
+            placeholder="Type to filter — ↑ ↓ choose · Enter add · - take one off · 3* adds 3"
             className="h-12 w-full rounded-card border-2 border-line bg-card pl-10 pr-3 text-[15px] text-ink placeholder:text-muted/70 focus:border-accent focus:outline-none focus:ring-2 focus:ring-accent/25"
           />
         </div>
@@ -161,10 +187,10 @@ export function ItemPickerDialog() {
           ))}
         </div>
 
-        <div ref={listRef} className="h-[50vh] overflow-y-auto rounded-card border border-line">
+        <div ref={listRef} className="min-h-0 flex-1 overflow-y-auto rounded-card border border-line">
           <table className="w-full table-fixed border-collapse text-[13px]">
             <colgroup>
-              <col className="w-[64px]" />
+              <col className="w-[124px]" />
               <col />
               <col className="w-[150px]" />
               <col className="w-[140px]" />
@@ -203,9 +229,17 @@ export function ItemPickerDialog() {
                   >
                     <td className="px-3 py-1.5 text-center">
                       {billQty > 0 ? (
-                        <span className="inline-flex h-6 items-center gap-0.5 rounded-full bg-success px-2 text-[12px] font-bold text-canvas">
-                          <Check className="h-3.5 w-3.5" />
-                          {fmtQty(billQty)}
+                        <span className="inline-flex items-center gap-1">
+                          <QtyButton label={`Take one ${p.name} off`} onPress={() => takeOne(p)}>
+                            <Minus className="h-3.5 w-3.5" />
+                          </QtyButton>
+                          <span className="inline-flex h-6 items-center gap-0.5 rounded-full bg-success px-2 text-[12px] font-bold text-canvas">
+                            <Check className="h-3.5 w-3.5" />
+                            {fmtQty(billQty)}
+                          </span>
+                          <QtyButton label={`Add one ${p.name}`} onPress={() => add(p)}>
+                            <Plus className="h-3.5 w-3.5" />
+                          </QtyButton>
                         </span>
                       ) : isHi ? (
                         <ChevronRight className="mx-auto h-4 w-4 text-accent" />
@@ -245,6 +279,9 @@ export function ItemPickerDialog() {
               <Kbd>Enter</Kbd> add
             </span>
             <span>
+              <Kbd>-</Kbd> take one off
+            </span>
+            <span>
               <Kbd>Esc</Kbd> / <Kbd>F2</Kbd> close
             </span>
           </span>
@@ -258,5 +295,25 @@ export function ItemPickerDialog() {
         </div>
       </div>
     </Modal>
+  );
+}
+
+/** Small − / + on a row. Mouse-down is handled here so the row's own "add" doesn't fire and the search box keeps focus. */
+function QtyButton({ label, onPress, children }: { label: string; onPress: () => void; children: React.ReactNode }) {
+  return (
+    <button
+      type="button"
+      tabIndex={-1}
+      aria-label={label}
+      title={label}
+      onMouseDown={(e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        onPress();
+      }}
+      className="flex h-6 w-6 items-center justify-center rounded-full border border-line bg-card text-muted hover:border-accent hover:text-accent"
+    >
+      {children}
+    </button>
   );
 }
