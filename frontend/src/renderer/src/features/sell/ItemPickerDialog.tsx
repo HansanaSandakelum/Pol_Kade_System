@@ -36,6 +36,8 @@ export function ItemPickerDialog() {
   const [feedback, setFeedback] = useState<string | null>(null);
   const inputRef = useRef<HTMLInputElement>(null);
   const listRef = useRef<HTMLDivElement>(null);
+  const categoryStripRef = useRef<HTMLDivElement>(null);
+  const categoryRefs = useRef(new Map<string, HTMLButtonElement>());
 
   useEffect(() => {
     if (!isOpen) return;
@@ -72,6 +74,19 @@ export function ItemPickerDialog() {
   }, [lines]);
 
   useEffect(() => setHi(0), [q, cat]);
+  useEffect(() => {
+    const strip = categoryStripRef.current;
+    const active = categoryRefs.current.get(cat);
+    if (!strip || !active) return;
+
+    const stripRect = strip.getBoundingClientRect();
+    const activeRect = active.getBoundingClientRect();
+    if (activeRect.left < stripRect.left) {
+      strip.scrollLeft -= stripRect.left - activeRect.left;
+    } else if (activeRect.right > stripRect.right) {
+      strip.scrollLeft += activeRect.right - stripRect.right;
+    }
+  }, [cat, cats]);
   useEffect(() => {
     listRef.current?.querySelector(`[data-row="${hi}"]`)?.scrollIntoView({ block: 'nearest' });
   }, [hi]);
@@ -152,7 +167,7 @@ export function ItemPickerDialog() {
 
   return (
     <Modal open onClose={close} title="Item list" size="screen">
-      <div className="flex h-full flex-col gap-3">
+      <div className="flex flex-col h-full gap-3">
         <div className="relative">
           <Search className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-muted" />
           <input
@@ -165,11 +180,15 @@ export function ItemPickerDialog() {
             className="h-12 w-full rounded-card border-2 border-line bg-card pl-10 pr-3 text-[15px] text-ink placeholder:text-muted/70 focus:border-accent focus:outline-none focus:ring-2 focus:ring-accent/25"
           />
         </div>
-        <div className="no-scrollbar flex items-center gap-1.5 overflow-x-auto">
+        <div ref={categoryStripRef} className="no-scrollbar flex items-center gap-1.5 overflow-x-auto">
           <Kbd>Ctrl+← →</Kbd>
           {cats.map((c) => (
             <button
               key={c.id}
+              ref={(element) => {
+                if (element) categoryRefs.current.set(c.id, element);
+                else categoryRefs.current.delete(c.id);
+              }}
               type="button"
               tabIndex={-1}
               onMouseDown={(e) => {
@@ -187,7 +206,7 @@ export function ItemPickerDialog() {
           ))}
         </div>
 
-        <div ref={listRef} className="min-h-0 flex-1 overflow-y-auto rounded-card border border-line">
+        <div ref={listRef} className="flex-1 min-h-0 overflow-y-auto border rounded-card border-line">
           <table className="w-full table-fixed border-collapse text-[13px]">
             <colgroup>
               <col className="w-[124px]" />
@@ -199,12 +218,12 @@ export function ItemPickerDialog() {
             </colgroup>
             <thead className="sticky top-0 z-10 bg-raised text-[12px] text-muted">
               <tr>
-                <th className="px-3 py-2 text-center font-semibold">Bill</th>
-                <th className="px-3 py-2 text-left font-semibold">Item</th>
-                <th className="px-3 py-2 text-left font-semibold">SKU / Barcode</th>
-                <th className="px-3 py-2 text-left font-semibold">Category</th>
-                <th className="px-3 py-2 text-right font-semibold">Stock</th>
-                <th className="px-3 py-2 text-right font-semibold">Price</th>
+                <th className="px-3 py-2 font-semibold text-center">Bill</th>
+                <th className="px-3 py-2 font-semibold text-left">Item</th>
+                <th className="px-3 py-2 font-semibold text-left">SKU / Barcode</th>
+                <th className="px-3 py-2 font-semibold text-left">Category</th>
+                <th className="px-3 py-2 font-semibold text-right">Stock</th>
+                <th className="px-3 py-2 font-semibold text-right">Price</th>
               </tr>
             </thead>
             <tbody>
@@ -242,7 +261,7 @@ export function ItemPickerDialog() {
                           </QtyButton>
                         </span>
                       ) : isHi ? (
-                        <ChevronRight className="mx-auto h-4 w-4 text-accent" />
+                        <ChevronRight className="w-4 h-4 mx-auto text-accent" />
                       ) : null}
                     </td>
                     <td className={cn('truncate px-3 py-1.5 text-ink', billQty > 0 ? 'font-bold' : 'font-semibold')}>
@@ -264,7 +283,7 @@ export function ItemPickerDialog() {
               })}
             </tbody>
           </table>
-          {rows.length === 0 && <div className="py-16 text-center text-xs text-muted">No items match{q ? ` “${q}”` : ''}</div>}
+          {rows.length === 0 && <div className="py-16 text-xs text-center text-muted">No items match{q ? ` “${q}”` : ''}</div>}
         </div>
 
         <div className="flex items-center justify-between gap-3 text-[11px] text-muted">
@@ -311,7 +330,7 @@ function QtyButton({ label, onPress, children }: { label: string; onPress: () =>
         e.stopPropagation();
         onPress();
       }}
-      className="flex h-6 w-6 items-center justify-center rounded-full border border-line bg-card text-muted hover:border-accent hover:text-accent"
+      className="flex items-center justify-center w-6 h-6 border rounded-full border-line bg-card text-muted hover:border-accent hover:text-accent"
     >
       {children}
     </button>
