@@ -21,7 +21,7 @@ import {
 import { creditApi, customersApi } from '@renderer/api/customers';
 import { errorMessage } from '@renderer/api/client';
 import { formatMoney } from '@renderer/lib/money';
-import { fmtDateTime, fmtDay } from '@renderer/lib/format';
+import { fmtDateTime, fmtDay, ymd } from '@renderer/lib/format';
 import { useCan } from '@renderer/stores/authStore';
 import { toast } from '@renderer/stores/toastStore';
 import { useSettingsData } from '@renderer/hooks/useAppData';
@@ -73,20 +73,20 @@ export function CreditAccountDrawer({ customerId, onClose }: { customerId: strin
               </div>
               <div className="flex flex-wrap gap-2">
                 {canPay && (
-                  <Button icon={<HandCoins className="h-4 w-4" />} onClick={() => setDialog('pay')} disabled={cr.balance <= 0}>
+                  <Button icon={<HandCoins className="w-4 h-4" />} onClick={() => setDialog('pay')} disabled={cr.balance <= 0}>
                     Receive payment
                   </Button>
                 )}
-                <Button variant="secondary" icon={<Copy className="h-4 w-4" />} onClick={() => setDialog('reminder')}>
+                <Button variant="secondary" icon={<Copy className="w-4 h-4" />} onClick={() => setDialog('reminder')}>
                   Reminder message
                 </Button>
                 {canLimit && (
-                  <Button variant="secondary" icon={<ShieldCheck className="h-4 w-4" />} onClick={() => setDialog('limits')}>
+                  <Button variant="secondary" icon={<ShieldCheck className="w-4 h-4" />} onClick={() => setDialog('limits')}>
                     Limit / block
                   </Button>
                 )}
                 {canAdjust && (
-                  <Button variant="secondary" icon={<Scale className="h-4 w-4" />} onClick={() => setDialog('adjust')}>
+                  <Button variant="secondary" icon={<Scale className="w-4 h-4" />} onClick={() => setDialog('adjust')}>
                     Adjust / write off
                   </Button>
                 )}
@@ -130,7 +130,7 @@ export function CreditAccountDrawer({ customerId, onClose }: { customerId: strin
                       </td>
                       <td className="text-right tabular-nums">{formatMoney(b.amount)}</td>
                       <td className="text-right tabular-nums">{formatMoney(b.paidAmount + b.returnedAmount + b.writtenOff)}</td>
-                      <td className="text-right font-semibold tabular-nums">{formatMoney(b.outstanding)}</td>
+                      <td className="font-semibold text-right tabular-nums">{formatMoney(b.outstanding)}</td>
                       <td className="text-right">
                         <StatusPill status={b.status} />
                       </td>
@@ -148,13 +148,13 @@ export function CreditAccountDrawer({ customerId, onClose }: { customerId: strin
             )
           ) : (
             <div>
-              <div className="mb-3 flex items-center justify-between gap-2">
+              <div className="flex items-center justify-between gap-2 mb-3">
                 <DateRangePicker from={range.from} to={range.to} onChange={setRange} />
                 <div className="flex gap-2">
-                  <Button variant="secondary" size="sm" icon={<Printer className="h-4 w-4" />} disabled={!ledger.data || !settings} onClick={() => void printDocument(statementHtml(ledger.data!, settings!, range))}>
+                  <Button variant="secondary" size="sm" icon={<Printer className="w-4 h-4" />} disabled={!ledger.data || !settings} onClick={() => void printDocument(statementHtml(ledger.data!, settings!, range))}>
                     Print
                   </Button>
-                  <Button variant="secondary" size="sm" icon={<FileDown className="h-4 w-4" />} disabled={!ledger.data || !settings} onClick={() => void saveAsPdf(statementHtml(ledger.data!, settings!, range), `Statement ${c.name}`)}>
+                  <Button variant="secondary" size="sm" icon={<FileDown className="w-4 h-4" />} disabled={!ledger.data || !settings} onClick={() => void saveAsPdf(statementHtml(ledger.data!, settings!, range), `Statement ${c.name}`)}>
                     PDF
                   </Button>
                 </div>
@@ -187,7 +187,7 @@ export function CreditAccountDrawer({ customerId, onClose }: { customerId: strin
                         <td className="text-muted">{e.referenceNo ?? e.note ?? ''}</td>
                         <td className="text-right tabular-nums">{e.debit ? formatMoney(e.debit) : ''}</td>
                         <td className="text-right tabular-nums text-success">{e.credit ? formatMoney(e.credit) : ''}</td>
-                        <td className="text-right font-medium tabular-nums">{formatMoney(e.balanceAfter)}</td>
+                        <td className="font-medium text-right tabular-nums">{formatMoney(e.balanceAfter)}</td>
                       </tr>
                     ))}
                   </tbody>
@@ -209,10 +209,11 @@ export function CreditAccountDrawer({ customerId, onClose }: { customerId: strin
 
 function AdjustDialog({ customerId, onClose, onDone }: { customerId: string; onClose: () => void; onDone: () => void }) {
   const [type, setType] = useState<'debit' | 'credit' | 'write_off'>('write_off');
+  const [date, setDate] = useState(() => ymd());
   const [amount, setAmount] = useState<number | null>(null);
   const [reason, setReason] = useState('');
   const m = useMutation({
-    mutationFn: () => creditApi.adjust(customerId, { type, amount: amount!, reason }),
+    mutationFn: () => creditApi.adjust(customerId, { type, amount: amount!, reason, date }),
     onSuccess: (r) => {
       toast.success('Adjustment saved', `Balance ${formatMoney(r.credit.balance)}`);
       onDone();
@@ -239,6 +240,9 @@ function AdjustDialog({ customerId, onClose, onDone }: { customerId: string; onC
           <option value="credit">Reduce balance (correction)</option>
           <option value="debit">Increase balance (old debt)</option>
         </Select>
+      </Field>
+      <Field label="Date" className="mt-4">
+        <Input type="date" value={date} onChange={(e) => setDate(e.target.value)} />
       </Field>
       <Field label="Amount" className="mt-4">
         <MoneyInput value={amount} onChange={setAmount} />
@@ -273,7 +277,7 @@ function LimitsDialog({ customerId, current, onClose, onDone }: { customerId: st
         <Field label="Payment term (days)">
           <NumberInput value={term} onChange={setTerm} min={0} />
         </Field>
-        <Checkbox checked={blocked} onChange={setBlocked} label={<span className="flex items-center gap-1"><Ban className="h-4 w-4" /> Block credit for this customer</span>} />
+        <Checkbox checked={blocked} onChange={setBlocked} label={<span className="flex items-center gap-1"><Ban className="w-4 h-4" /> Block credit for this customer</span>} />
         {blocked && (
           <Field label="Reason">
             <Input value={reason} onChange={(e) => setReason(e.target.value)} />
@@ -295,7 +299,7 @@ function ReminderDialog({ customerId, onClose }: { customerId: string; onClose: 
       size="md"
       footer={
         <Button
-          icon={<Copy className="h-4 w-4" />}
+          icon={<Copy className="w-4 h-4" />}
           disabled={!r.data}
           onClick={async () => {
             await navigator.clipboard.writeText(r.data!.text);

@@ -132,6 +132,7 @@ route(creditRouter, base, {
     type: z.enum(['debit', 'credit', 'write_off']),
     amount: zCentsPos,
     reason: z.string().min(3).max(500),
+    date: zYmd.optional(),
     billId: zId.optional(),
     overrideToken: z.string().optional(),
   }),
