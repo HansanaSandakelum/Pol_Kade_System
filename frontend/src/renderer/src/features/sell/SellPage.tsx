@@ -176,7 +176,8 @@ function SellScreen({ session }: { session: RegisterSession }) {
         c.removeLine(sel);
         return;
       }
-      if (!inInput && e.key.length === 1 && /[a-z0-9]/i.test(e.key) && !e.altKey) searchRef.current?.focus();
+      // Start typing anywhere → the scan box (English letters, digits or Sinhala letters).
+      if (!inInput && e.key.length === 1 && /[a-z0-9\u0D80-\u0DFF]/i.test(e.key) && !e.altKey) searchRef.current?.focus();
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);

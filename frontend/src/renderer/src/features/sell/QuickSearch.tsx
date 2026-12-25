@@ -102,7 +102,7 @@ export const QuickSearch = forwardRef<QuickSearchHandle, Props>(function QuickSe
           setHi(0);
         }}
         onKeyDown={(e) => void onKeyDown(e)}
-        placeholder="Scan barcode / type item — Enter adds · 3*code adds 3"
+        placeholder="Scan barcode / type item — English, සිංහල or Singlish · Enter adds · 3*code adds 3"
         className="h-14 w-full rounded-full border-[1.5px] border-line bg-card pl-12 pr-40 text-[15px] text-ink placeholder:text-muted/70 focus:border-accent focus:outline-none focus:ring-[5px] focus:ring-accent/15"
       />
       <button
