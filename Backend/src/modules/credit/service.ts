@@ -226,6 +226,7 @@ export interface AdjustmentBody {
   type: 'debit' | 'credit' | 'write_off';
   amount: number;
   reason: string;
+  date?: string;
   billId?: string;
 }
 
@@ -234,6 +235,7 @@ export async function adjust(actor: Actor, customerId: string, body: AdjustmentB
   await approvals.require('credit.adjust');
   const settings = await getSettings();
   const today = businessDate(new Date(), settings.locale.timezone);
+  const transactionDate = dateOnly(body.date ?? today);
   return withTx(async (tx) => {
     const acc = await lockCreditAccount(tx, customerId);
     if (!acc) throw notFound('Credit account');
@@ -241,9 +243,9 @@ export async function adjust(actor: Actor, customerId: string, body: AdjustmentB
     let balanceAfter: bigint;
     let entry: Prisma.CreditLedgerUncheckedCreateInput;
     if (body.type === 'debit') {
-      const bill = await tx.creditBill.create({ data: { customerId, amount, dueDate: dateOnly(addDays(today, acc.term_days)) } });
+      const bill = await tx.creditBill.create({ data: { customerId, amount, dueDate: dateOnly(addDays(ymdOf(transactionDate), acc.term_days)), createdAt: transactionDate } });
       balanceAfter = acc.balance + amount;
-      entry = { customerId, type: 'adjustment', refType: 'credit_bill', refId: bill.id, debit: amount, balanceAfter, userId: actor.userId, note: body.reason };
+      entry = { customerId, type: 'adjustment', refType: 'credit_bill', refId: bill.id, debit: amount, balanceAfter, userId: actor.userId, note: body.reason, at: transactionDate };
     } else {
       const bills = await tx.creditBill.findMany({ where: { customerId, status: { in: ['open', 'partial'] }, ...(body.billId ? { id: body.billId } : {}) } });
       if (body.billId && bills.length === 0) throw validation('Bill is not open');
@@ -264,6 +266,7 @@ export async function adjust(actor: Actor, customerId: string, body: AdjustmentB
         balanceAfter,
         userId: actor.userId,
         note: body.reason,
+        at: transactionDate,
       };
     }
     const led = await tx.creditLedger.create({ data: entry });

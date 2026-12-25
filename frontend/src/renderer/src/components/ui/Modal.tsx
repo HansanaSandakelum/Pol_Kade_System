@@ -12,10 +12,10 @@ export function Modal({ open, onClose, title, description, children, footer, siz
   description?: ReactNode;
   children: ReactNode;
   footer?: ReactNode;
-  size?: 'sm' | 'md' | 'lg' | 'xl' | 'full';
+  size?: 'sm' | 'md' | 'lg' | 'xl' | 'full' | 'screen';
   className?: string;
 }) {
-  const w = { sm: 'max-w-md', md: 'max-w-xl', lg: 'max-w-3xl', xl: 'max-w-5xl', full: 'max-w-[1200px] h-[92vh]' }[size];
+  const w = { sm: 'max-w-md', md: 'max-w-xl', lg: 'max-w-3xl', xl: 'max-w-5xl', full: 'max-w-[1200px] h-[92vh]', screen: 'max-w-none h-[calc(100vh-32px)] max-h-[calc(100vh-32px)]' }[size];
   return (
     <Dialog.Root open={open} onOpenChange={(o) => !o && onClose()}>
       <Dialog.Portal>

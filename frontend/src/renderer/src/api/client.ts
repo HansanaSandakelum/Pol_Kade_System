@@ -34,10 +34,30 @@ http.interceptors.request.use((config) => {
   return config;
 });
 
+/** When a login token was issued (its "iat", seconds), read from the token itself; 0 if unreadable. */
+export function tokenIssuedAt(token: string | null | undefined): number {
+  try {
+    const part = (token ?? '').split('.')[1].replace(/-/g, '+').replace(/_/g, '/');
+    const iat = JSON.parse(atob(part.padEnd(part.length + ((4 - (part.length % 4)) % 4), '='))).iat;
+    return typeof iat === 'number' ? iat : 0;
+  } catch {
+    return 0;
+  }
+}
+
+/**
+ * Take a renewed token from the server only if it is newer than the one in use. A response replayed from the
+ * browser cache can carry an old token; taking it would swap the current login for an expired one.
+ */
+export function shouldAcceptToken(fresh: unknown, current: string | null): fresh is string {
+  if (typeof fresh !== 'string' || !fresh || fresh === current) return false;
+  return !current || tokenIssuedAt(fresh) > tokenIssuedAt(current);
+}
+
 http.interceptors.response.use(
   (res) => {
     const fresh = res.headers['x-access-token'];
-    if (typeof fresh === 'string' && fresh) useAuthStore.getState().setToken(fresh);
+    if (shouldAcceptToken(fresh, useAuthStore.getState().token)) useAuthStore.getState().setToken(fresh);
     return res;
   },
   async (err: AxiosError<{ error?: ApiErrorBody }>) => {
@@ -51,7 +71,11 @@ http.interceptors.response.use(
     const apiErr = new ApiError(code, body?.message ?? err.message, err.response.status, body?.details ?? {});
 
     if (code === 'MAINTENANCE') useConnectionStore.getState().setMaintenance(true, body?.message ?? null);
-    if (code === 'UNAUTHORIZED' && !cfg.skipAuthRedirect && useAuthStore.getState().token) useAuthStore.getState().logout('expired');
+    // Log out only if the rejected request used the current token: an answer to a request sent with an older token
+    // (e.g. still on its way while the user logged in again) must not end the new login.
+    const current = useAuthStore.getState().token;
+    const sent = String(err.config?.headers?.Authorization ?? '');
+    if (code === 'UNAUTHORIZED' && !cfg.skipAuthRedirect && current && (!sent || sent === `Bearer ${current}`)) useAuthStore.getState().logout('expired');
     if (code === 'PASSWORD_CHANGE_REQUIRED') useAuthStore.getState().setMustChangePassword(true);
 
     // CREDIT_BLOCKED is only PIN-overridable when the server names a permission

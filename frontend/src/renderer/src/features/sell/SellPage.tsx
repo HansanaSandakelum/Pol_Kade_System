@@ -208,7 +208,7 @@ function SellScreen({ session }: { session: RegisterSession }) {
   const hints = SELL_SHORTCUTS.filter((s) => s.primary);
 
   return (
-    <div className="flex h-full select-none flex-col gap-3.5 overflow-hidden px-1 pt-1">
+    <div className="flex h-full select-none flex-col gap-2.5 overflow-hidden px-1 pt-1">
       {!online && (
         <div className="flex shrink-0 items-center gap-2 rounded-2xl bg-danger-tint px-4 py-2 text-sm font-medium text-danger">
           <WifiOff className="h-4 w-4" /> The POS server is offline — checkout is blocked until it reconnects. The bill is kept.
@@ -217,8 +217,8 @@ function SellScreen({ session }: { session: RegisterSession }) {
 
       {/* Header */}
       <div className="no-scrollbar flex shrink-0 items-center gap-2 overflow-x-auto">
-        <div className="mr-2 min-w-[180px] flex-1">
-          <h1 className="text-[28px] font-normal leading-tight tracking-tight text-ink">Sell</h1>
+        <div className="mr-2 flex min-w-[180px] flex-1 items-baseline gap-3">
+          <h1 className="text-[20px] font-normal leading-tight tracking-tight text-ink">Sell</h1>
           <p className="flex items-center gap-1.5 whitespace-nowrap text-[12.5px] text-muted">
             <span className="h-[7px] w-[7px] rounded-full bg-success" />
             {session.register?.name ?? 'Register'} open
@@ -280,8 +280,8 @@ function SellScreen({ session }: { session: RegisterSession }) {
       </div>
 
       {/* Main: scan + bill | checkout */}
-      <div className="grid min-h-0 flex-1 grid-cols-[minmax(0,1fr)_400px] gap-3.5 2xl:grid-cols-[minmax(0,1fr)_440px]">
-        <div className="flex min-h-0 min-w-0 flex-col gap-3 rounded-panel bg-card p-4">
+      <div className="grid min-h-0 flex-1 grid-cols-[minmax(0,1fr)_400px] gap-2.5 2xl:grid-cols-[minmax(0,1fr)_440px]">
+        <div className="flex min-h-0 min-w-0 flex-col gap-2 rounded-panel bg-card p-3">
           <QuickSearch ref={searchRef} onEmptyEnter={() => !empty && checkoutRef.current?.focusCash()} onOpenPicker={(q) => ui.open('picker', { pickerQuery: q })} />
           <BillTable onAfterAction={focusSearch} />
         </div>

@@ -37,7 +37,7 @@ export const creditApi = {
       b,
       { headers: { 'Idempotency-Key': key } },
     ),
-  adjust: (customerId: string, b: { type: 'debit' | 'credit' | 'write_off'; amount: number; reason: string; billId?: string }) =>
+  adjust: (customerId: string, b: { type: 'debit' | 'credit' | 'write_off'; amount: number; reason: string; date?: string; billId?: string }) =>
     post<{ credit: CreditSnapshot }>(`/credit/accounts/${customerId}/adjustments`, b),
   update: (customerId: string, b: { creditLimit?: number; termDays?: number; blocked?: boolean; blockedReason?: string | null; enabled?: boolean }) =>
     patch<CreditSnapshot>(`/credit/accounts/${customerId}`, b),

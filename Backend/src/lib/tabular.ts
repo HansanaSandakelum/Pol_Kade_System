@@ -1,6 +1,7 @@
 /** CSV / XLSX helpers for imports, exports and report downloads. */
 import type { Response } from 'express';
 import ExcelJS from 'exceljs';
+import JSZip from 'jszip';
 
 export interface Column {
   key: string;
@@ -45,9 +46,32 @@ export function parseCsv(text: string): Record<string, string>[] {
   return nonEmpty.slice(1).map((r) => Object.fromEntries(headers.map((h, i) => [h, (r[i] ?? '').trim()])));
 }
 
+/** A worksheet's link to its cell notes (comments, their VML shapes, threaded comments). */
+const NOTE_RELATIONSHIP = /<Relationship\b[^>]*\bType="[^"]*\/(?:comments|vmlDrawing|threadedComment)"[^>]*(?:\/>|>\s*<\/Relationship>)/g;
+
+/**
+ * Remove the links from worksheets to their cell notes. Imports read cell values only, and ExcelJS crashes
+ * ("Cannot read properties of undefined (reading 'comments')") on notes it doesn't expect: valid files that keep them
+ * anywhere other than xl/commentsN.xml, e.g. xl/comments/comment1.xml as some tools write. The note files themselves
+ * stay in the zip, unlinked, so ExcelJS never looks them up.
+ */
+export async function withoutCellNotes(buf: Buffer): Promise<Buffer> {
+  const zip = await JSZip.loadAsync(buf);
+  let changed = false;
+  for (const name of Object.keys(zip.files).filter((n) => /^xl\/worksheets\/_rels\/[^/]+\.rels$/i.test(n))) {
+    const xml = await zip.file(name)!.async('string');
+    const cleaned = xml.replace(NOTE_RELATIONSHIP, '');
+    if (cleaned !== xml) {
+      zip.file(name, cleaned);
+      changed = true;
+    }
+  }
+  return changed ? zip.generateAsync({ type: 'nodebuffer' }) : buf;
+}
+
 export async function parseXlsx(buf: Buffer): Promise<Record<string, string>[]> {
   const wb = new ExcelJS.Workbook();
-  await wb.xlsx.load(buf as any);
+  await wb.xlsx.load((await withoutCellNotes(buf)) as any);
   const ws = wb.worksheets[0];
   if (!ws) return [];
   const headers: string[] = [];

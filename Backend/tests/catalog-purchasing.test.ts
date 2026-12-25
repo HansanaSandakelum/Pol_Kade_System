@@ -1,3 +1,5 @@
+import ExcelJS from 'exceljs';
+import JSZip from 'jszip';
 import sharp from 'sharp';
 import { beforeEach, describe, expect, it } from 'vitest';
 import { prisma } from '../src/db/prisma';
@@ -102,6 +104,33 @@ describe('catalog and purchasing', () => {
     const customers = await api().post('/api/v1/customers/import?dryRun=false').set(auth(admin)).attach('file', Buffer.from('name,phone\nAmal,0771112223\nBimal,0771112224'), 'c.csv');
     expect(customers.body.data.applied).toBe(true);
     expect((await api().get('/api/v1/customers/export').set(auth(admin))).text).toContain('Amal');
+  });
+
+  it('xlsx import reads files whose cell notes are stored outside xl/commentsN.xml', async () => {
+    // ExcelJS writes the note as xl/comments1.xml; move it where some other tools put it (valid Excel, but ExcelJS crashed on it).
+    const wb = new ExcelJS.Workbook();
+    const ws = wb.addWorksheet('Products');
+    ws.addRow(['name', 'selling_price', 'barcodes']);
+    ws.addRow(['Noted Biscuit', '120', '4793333333331']);
+    ws.getCell('B1').note = 'Prices in rupees';
+    const zip = await JSZip.loadAsync(Buffer.from(await wb.xlsx.writeBuffer()));
+    const comments = Object.keys(zip.files).find((n) => /^xl\/comments\d+\.xml$/.test(n))!;
+    zip.file('xl/comments/comment1.xml', await zip.file(comments)!.async('string'));
+    zip.remove(comments);
+    const types = await zip.file('[Content_Types].xml')!.async('string');
+    zip.file('[Content_Types].xml', types.replace(`/${comments}`, '/xl/comments/comment1.xml'));
+    const relsName = 'xl/worksheets/_rels/sheet1.xml.rels';
+    const rels = await zip.file(relsName)!.async('string');
+    zip.file(relsName, rels.replace(/Target="[^"]*comments\d+\.xml"/, 'Target="/xl/comments/comment1.xml"'));
+    const file = await zip.generateAsync({ type: 'nodebuffer' });
+    await expect(new ExcelJS.Workbook().xlsx.load(file as any)).rejects.toThrow(); // the case being fixed
+
+    const res = await api().post('/api/v1/products/import?dryRun=false').set(auth(admin)).attach('file', file, 'noted.xlsx');
+    expect(res.status).toBe(200);
+    expect(res.body.data).toMatchObject({ valid: 1, create: 1, applied: true });
+    const p = await prisma.product.findFirstOrThrow({ where: { name: 'Noted Biscuit' }, include: { barcodes: true } });
+    expect(Number(p.sellingPrice)).toBe(12000);
+    expect(p.barcodes[0].code).toBe('4793333333331');
   });
 
   it('product image upload is resized and served', async () => {

@@ -28,7 +28,7 @@ export function AppShell() {
   }, [focus]);
 
   return (
-    <div className={cn('flex h-screen w-screen overflow-hidden bg-canvas', focus ? 'p-3' : 'gap-4 p-4')}>
+    <div className={cn('flex h-screen w-screen overflow-hidden bg-canvas', focus ? 'p-3' : 'gap-3 p-3')}>
       {!focus && <Sidebar />}
       <main className="h-full min-w-0 flex-1 overflow-y-auto">
         <Outlet />
@@ -40,5 +40,5 @@ export function AppShell() {
 
 /** Standard page padding wrapper. */
 export function Page({ children, className = '' }: { children: React.ReactNode; className?: string }) {
-  return <div className={`mx-auto w-full max-w-[1600px] px-1 pb-6 pt-1 ${className}`}>{children}</div>;
+  return <div className={`mx-auto w-full max-w-[1600px] px-1 pb-3 pt-1 ${className}`}>{children}</div>;
 }
