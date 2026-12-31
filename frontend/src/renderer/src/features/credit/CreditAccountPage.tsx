@@ -1,20 +1,21 @@
 import { useState } from 'react';
+import { useLocation, useNavigate, useParams } from 'react-router-dom';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { Ban, Copy, Download, Edit2, FileDown, HandCoins, Printer, Scale, ShieldCheck, Trash2 } from 'lucide-react';
+import { ArrowLeft, ArrowRight, Ban, Copy, Download, Edit2, FileDown, HandCoins, Minus, Plus, Printer, Scale, ShieldCheck, Trash2, XCircle } from 'lucide-react';
+import { Page } from '@renderer/components/layout/AppShell';
 import {
   Badge,
   Button,
   Checkbox,
   ConfirmDialog,
   DateRangePicker,
-  Drawer,
   Field,
   Input,
   KpiStat,
   Modal,
   MoneyInput,
   NumberInput,
-  Select,
+  PageHeader,
   Spinner,
   StatusPill,
   Tabs,
@@ -22,7 +23,7 @@ import {
 import { creditApi, customersApi } from '@renderer/api/customers';
 import { errorMessage } from '@renderer/api/client';
 import { formatMoney } from '@renderer/lib/money';
-import { fmtDateTime, fmtDay, ymd } from '@renderer/lib/format';
+import { fmtDateTime, fmtDay, ledgerTypeLabel, ymd } from '@renderer/lib/format';
 import { useAuthStore, useCan } from '@renderer/stores/authStore';
 import { toast } from '@renderer/stores/toastStore';
 import { useSettingsData } from '@renderer/hooks/useAppData';
@@ -38,7 +39,7 @@ function statementEntriesCsv(entries: LedgerEntry[], openingBalance: number) {
     ['Opening balance', '', '', '', '', formatMoney(openingBalance)],
     ...entries.map((entry) => [
       fmtDateTime(entry.at),
-      entry.type,
+      ledgerTypeLabel(entry),
       entry.referenceNo ?? entry.note ?? '',
       entry.debit ? formatMoney(entry.debit) : '',
       entry.credit ? formatMoney(entry.credit) : '',
@@ -48,7 +49,12 @@ function statementEntriesCsv(entries: LedgerEntry[], openingBalance: number) {
   return `\uFEFF${rows.map((row) => row.map((value) => escape(String(value))).join(',')).join('\r\n')}`;
 }
 
-export function CreditAccountDrawer({ customerId, onClose }: { customerId: string; onClose: () => void }) {
+/** Credit account of one customer — a page inside the app shell, so the sidebar stays visible. */
+export function CreditAccountPage() {
+  const { customerId = '' } = useParams();
+  const navigate = useNavigate();
+  const location = useLocation();
+  const goBack = () => (location.key !== 'default' ? navigate(-1) : navigate('/credit'));
   const qc = useQueryClient();
   const [tab, setTab] = useState<'ledger' | 'bills'>('bills');
   const [range, setRange] = useState<{ from: string; to: string }>({ from: '', to: '' });
@@ -76,28 +82,29 @@ export function CreditAccountDrawer({ customerId, onClose }: { customerId: strin
   };
 
   return (
-    <Drawer open onClose={onClose} title={c?.name ?? 'Credit account'} fullScreen>
-      {!c ? (
+    <Page>
+      <button type="button" onClick={goBack} className="mb-2 inline-flex items-center gap-1.5 rounded-full px-2 py-1 text-sm text-muted hover:bg-raised hover:text-ink">
+        <ArrowLeft className="h-4 w-4" /> Credit book
+      </button>
+      {customer.isError ? (
+        <p className="py-10 text-center text-muted">Customer not found.</p>
+      ) : !c ? (
         <Spinner />
       ) : (
         <div className="space-y-5">
-          <div className="flex flex-wrap items-center gap-2 text-sm text-muted">
-            <span>{c.phone}</span>
-            {c.nic && <span>· NIC {c.nic}</span>}
-            {cr && <StatusPill status={cr.status} />}
-            {cr?.blocked && <Badge tone="dark">Blocked: {cr.blockedReason ?? 'no reason'}</Badge>}
-          </div>
-          {!cr ? (
-            <p className="text-sm text-muted">This customer has no credit account.</p>
-          ) : (
-            <>
-              <div className="grid grid-cols-4 gap-3">
-                <KpiStat label="Outstanding" value={formatMoney(cr.balance)} />
-                <KpiStat label="Available" value={formatMoney(cr.available)} tone={cr.available < 0 ? 'down' : 'neutral'} />
-                <KpiStat label="Limit" value={formatMoney(cr.creditLimit)} delta={`${cr.termDays}-day terms`} />
-                <KpiStat label="Overdue" value={formatMoney(cr.overdueAmount)} tone={cr.overdueAmount > 0 ? 'down' : 'neutral'} delta={cr.oldestOverdueDays ? `${cr.oldestOverdueDays} days late` : undefined} />
-              </div>
-              <div className="flex flex-wrap gap-2">
+          <PageHeader
+            title={c.name}
+            subtitle={
+              <span className="flex flex-wrap items-center gap-2">
+                <span>{c.phone}</span>
+                {c.nic && <span>· NIC {c.nic}</span>}
+                {cr && <StatusPill status={cr.status} />}
+                {cr?.blocked && <Badge tone="dark">Blocked: {cr.blockedReason ?? 'no reason'}</Badge>}
+              </span>
+            }
+            actions={
+              cr && (
+                <>
                 {canPay && (
                   <Button icon={<HandCoins className="w-4 h-4" />} onClick={() => setDialog('pay')} disabled={cr.balance <= 0}>
                     Receive payment
@@ -113,11 +120,22 @@ export function CreditAccountDrawer({ customerId, onClose }: { customerId: strin
                 )}
                 {canAdjust && (
                   <Button variant="secondary" icon={<Scale className="w-4 h-4" />} onClick={() => setDialog('adjust')}>
-                    Adjust / write off
+                    Adjust balance
                   </Button>
                 )}
-              </div>
-            </>
+                </>
+              )
+            }
+          />
+          {!cr ? (
+            <p className="text-sm text-muted">This customer has no credit account.</p>
+          ) : (
+            <div className="grid grid-cols-4 gap-3">
+              <KpiStat label="Outstanding" value={formatMoney(cr.balance)} />
+              <KpiStat label="Available" value={formatMoney(cr.available)} tone={cr.available < 0 ? 'down' : 'neutral'} />
+              <KpiStat label="Limit" value={formatMoney(cr.creditLimit)} delta={`${cr.termDays}-day terms`} />
+              <KpiStat label="Overdue" value={formatMoney(cr.overdueAmount)} tone={cr.overdueAmount > 0 ? 'down' : 'neutral'} delta={cr.oldestOverdueDays ? `${cr.oldestOverdueDays} days late` : undefined} />
+            </div>
           )}
 
           <Tabs
@@ -194,6 +212,7 @@ export function CreditAccountDrawer({ customerId, onClose }: { customerId: strin
                           onClick={() => {
                             const entries = (ledger.data?.entries ?? []).filter((entry) => selectedEntries.has(entry.id));
                             const csv = statementEntriesCsv(entries, ledger.data?.openingBalance ?? 0);
+                            // eslint-disable-next-line no-control-regex -- strip characters Windows forbids in file names
                             const safeName = c.name.replace(/[<>:"/\\|?*\u0000-\u001f]/g, '_').trim() || 'Customer';
                             void saveFile(
                               new TextEncoder().encode(csv),
@@ -296,7 +315,7 @@ export function CreditAccountDrawer({ customerId, onClose }: { customerId: strin
                           </td>
                         )}
                         <td className="py-2">{fmtDateTime(e.at)}</td>
-                        <td className="capitalize">{e.type.replace('_', ' ')}</td>
+                        <td>{ledgerTypeLabel(e)}</td>
                         <td className="text-muted">{e.referenceNo ?? e.note ?? ''}</td>
                         <td className="text-right tabular-nums">{e.debit ? formatMoney(e.debit) : ''}</td>
                         <td className="text-right tabular-nums text-success">{e.credit ? formatMoney(e.credit) : ''}</td>
@@ -322,7 +341,7 @@ export function CreditAccountDrawer({ customerId, onClose }: { customerId: strin
       {dialog === 'pay' && c && cr && (
         <ReceivePaymentDialog customerId={customerId} customerName={c.name} phone={c.phone} balance={cr.balance} onClose={() => setDialog(null)} onDone={refresh} />
       )}
-      {dialog === 'adjust' && <AdjustDialog customerId={customerId} onClose={() => setDialog(null)} onDone={refresh} />}
+      {dialog === 'adjust' && c && cr && <AdjustDialog customerId={customerId} customerName={c.name} balance={cr.balance} onClose={() => setDialog(null)} onDone={refresh} />}
       {dialog === 'limits' && cr && <LimitsDialog customerId={customerId} current={cr} onClose={() => setDialog(null)} onDone={refresh} />}
       {dialog === 'reminder' && <ReminderDialog customerId={customerId} onClose={() => setDialog(null)} />}
       {editEntry && (
@@ -361,7 +380,7 @@ export function CreditAccountDrawer({ customerId, onClose }: { customerId: strin
             .finally(() => setBulkDeleting(false));
         }}
       />
-    </Drawer>
+    </Page>
   );
 }
 
@@ -406,49 +425,155 @@ function StatementEntryDialog({ customerId, entry, onClose, onDone }: { customer
   );
 }
 
-function AdjustDialog({ customerId, onClose, onDone }: { customerId: string; onClose: () => void; onDone: () => void }) {
-  const [type, setType] = useState<'debit' | 'credit' | 'write_off'>('write_off');
-  const [date, setDate] = useState(() => ymd());
+type AdjustKind = 'debit' | 'credit' | 'write_off';
+
+const ADJUST_OPTIONS: { kind: AdjustKind; title: string; hint: string; icon: typeof Plus; tone: string; reasons: string[] }[] = [
+  { kind: 'debit', title: 'Add old debt', hint: 'Customer owes more — e.g. a balance from the old credit book.', icon: Plus, tone: 'text-warning', reasons: ['Old credit book balance', 'Missed bill'] },
+  { kind: 'credit', title: 'Reduce balance', hint: 'We charged too much, or a mistake in the book.', icon: Minus, tone: 'text-success', reasons: ['Wrong amount charged', 'Item returned without bill'] },
+  { kind: 'write_off', title: 'Write off', hint: 'Customer will never pay. The money is lost.', icon: XCircle, tone: 'text-danger', reasons: ['Customer left the area', 'Cannot recover'] },
+];
+
+function AdjustDialog({ customerId, customerName, balance, onClose, onDone }: { customerId: string; customerName: string; balance: number; onClose: () => void; onDone: () => void }) {
+  const today = ymd();
+  const [kind, setKind] = useState<AdjustKind | null>(null);
+  const [date, setDate] = useState(today);
   const [amount, setAmount] = useState<number | null>(null);
   const [reason, setReason] = useState('');
+  const [confirmWriteOff, setConfirmWriteOff] = useState(false);
+  const option = ADJUST_OPTIONS.find((o) => o.kind === kind);
+  const reduces = kind === 'credit' || kind === 'write_off';
+  const tooMuch = reduces && !!amount && amount > balance;
+  const newBalance = amount ? balance + (reduces ? -amount : amount) : balance;
+  const ready = !!kind && !!amount && amount > 0 && !tooMuch && reason.trim().length >= 3 && !!date && date <= today;
   const m = useMutation({
-    mutationFn: () => creditApi.adjust(customerId, { type, amount: amount!, reason, date }),
+    mutationFn: () => creditApi.adjust(customerId, { type: kind!, amount: amount!, reason: reason.trim(), date }),
     onSuccess: (r) => {
-      toast.success('Adjustment saved', `Balance ${formatMoney(r.credit.balance)}`);
+      toast.success('Balance updated', `${customerName}: ${formatMoney(r.credit.balance)}`);
       onDone();
       onClose();
     },
     onError: (e) => toast.error('Not saved', errorMessage(e)),
   });
+  const save = () => (kind === 'write_off' ? setConfirmWriteOff(true) : m.mutate());
+  const label = !kind || !amount
+    ? 'Save'
+    : kind === 'debit'
+      ? `Add ${formatMoney(amount)} to ${customerName}'s balance`
+      : kind === 'credit'
+        ? `Reduce ${customerName}'s balance by ${formatMoney(amount)}`
+        : `Write off ${formatMoney(amount)}`;
+
   return (
     <Modal
       open
       onClose={onClose}
-      title="Credit adjustment"
-      description="Recorded in the ledger and the audit log."
-      size="sm"
+      title="Adjust balance"
+      description={`${customerName} owes ${formatMoney(balance)} now.`}
+      size="md"
       footer={
-        <Button variant="danger" loading={m.isPending} disabled={!amount || reason.trim().length < 3} onClick={() => m.mutate()}>
-          Save
-        </Button>
+        <>
+          <Button variant="secondary" onClick={onClose}>
+            Cancel
+          </Button>
+          {kind && (
+            <Button variant={kind === 'write_off' ? 'danger' : 'primary'} loading={m.isPending} disabled={!ready} onClick={save}>
+              {label}
+            </Button>
+          )}
+        </>
       }
     >
-      <Field label="Type">
-        <Select value={type} onChange={(e) => setType(e.target.value as typeof type)}>
-          <option value="write_off">Write off (bad debt)</option>
-          <option value="credit">Reduce balance (correction)</option>
-          <option value="debit">Increase balance (old debt)</option>
-        </Select>
-      </Field>
-      <Field label="Date" className="mt-4">
-        <Input type="date" value={date} onChange={(e) => setDate(e.target.value)} />
-      </Field>
-      <Field label="Amount" className="mt-4">
-        <MoneyInput value={amount} onChange={setAmount} />
-      </Field>
-      <Field label="Reason" required className="mt-4">
-        <Input value={reason} onChange={(e) => setReason(e.target.value)} />
-      </Field>
+      {!option ? (
+        <div className="space-y-2">
+          <p className="mb-1 text-sm text-muted">What do you want to do?</p>
+          {ADJUST_OPTIONS.map((o) => (
+            <button
+              key={o.kind}
+              type="button"
+              disabled={o.kind !== 'debit' && balance <= 0}
+              onClick={() => {
+                setKind(o.kind);
+                setReason('');
+              }}
+              className="flex w-full items-start gap-3 rounded-2xl border border-line p-4 text-left transition hover:border-ink/40 hover:bg-raised disabled:cursor-not-allowed disabled:opacity-40"
+            >
+              <o.icon className={`mt-0.5 h-6 w-6 shrink-0 ${o.tone}`} />
+              <span>
+                <span className="block text-[15px] font-medium text-ink">{o.title}</span>
+                <span className="block text-sm text-muted">{o.hint}</span>
+              </span>
+            </button>
+          ))}
+        </div>
+      ) : (
+        <div className="space-y-4">
+          <div className="flex items-center gap-3 rounded-2xl bg-raised p-3">
+            <option.icon className={`h-5 w-5 shrink-0 ${option.tone}`} />
+            <span className="min-w-0 flex-1">
+              <span className="block font-medium text-ink">{option.title}</span>
+              <span className="block text-[13px] text-muted">{option.hint}</span>
+            </span>
+            <button type="button" className="text-sm font-medium text-accent hover:underline" onClick={() => setKind(null)}>
+              Change
+            </button>
+          </div>
+
+          <Field label="Amount" required>
+            <div className="flex items-center gap-2">
+              <div className="flex-1">
+                <MoneyInput value={amount} onChange={setAmount} autoFocus />
+              </div>
+              {reduces && (
+                <Button variant="secondary" size="sm" onClick={() => setAmount(balance)}>
+                  Whole balance ({formatMoney(balance)})
+                </Button>
+              )}
+            </div>
+            {tooMuch && <p className="mt-1 text-[13px] text-danger">More than {customerName} owes ({formatMoney(balance)}).</p>}
+          </Field>
+
+          <Field label="Reason" required>
+            <div className="mb-2 flex flex-wrap gap-1.5">
+              {option.reasons.map((r) => (
+                <button key={r} type="button" onClick={() => setReason(r)} className={`rounded-full border px-3 py-1 text-[13px] ${reason === r ? 'border-ink bg-ink text-card' : 'border-line text-ink hover:bg-raised'}`}>
+                  {r}
+                </button>
+              ))}
+            </div>
+            <Input value={reason} onChange={(e) => setReason(e.target.value)} placeholder="Or type the reason" />
+          </Field>
+
+          <Field label="Date">
+            <Input type="date" value={date} max={today} onChange={(e) => setDate(e.target.value)} />
+            <p className="mt-1 text-[12px] text-muted">Leave as today unless you are entering an old record.</p>
+          </Field>
+
+          <div className="flex items-center justify-between rounded-2xl border border-line p-4">
+            <div>
+              <p className="text-label text-muted">Now owes</p>
+              <p className="text-lg tabular-nums text-ink">{formatMoney(balance)}</p>
+            </div>
+            <ArrowRight className="h-5 w-5 text-muted" />
+            <div className="text-right">
+              <p className="text-label text-muted">After this</p>
+              <p className={`text-2xl font-semibold tabular-nums ${!amount ? 'text-ink' : reduces ? 'text-success' : 'text-warning'}`}>{formatMoney(newBalance)}</p>
+            </div>
+          </div>
+        </div>
+      )}
+      <ConfirmDialog
+        open={confirmWriteOff}
+        onClose={() => setConfirmWriteOff(false)}
+        title={`Write off ${formatMoney(amount ?? 0)}?`}
+        message={`${formatMoney(amount ?? 0)} of ${customerName}'s debt will be recorded as lost. Continue?`}
+        confirmLabel="Yes, write off"
+        danger
+        loading={m.isPending}
+        onConfirm={() => {
+          setConfirmWriteOff(false);
+          m.mutate();
+        }}
+      />
     </Modal>
   );
 }

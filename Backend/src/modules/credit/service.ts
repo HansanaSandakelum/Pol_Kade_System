@@ -235,7 +235,11 @@ export async function adjust(actor: Actor, customerId: string, body: AdjustmentB
   await approvals.require('credit.adjust');
   const settings = await getSettings();
   const today = businessDate(new Date(), settings.locale.timezone);
-  const transactionDate = dateOnly(body.date ?? today);
+  // Today (or no date) → stamp the real time, so the entry sorts after today's sales.
+  // A past date is stamped at that day's start; the ledger is rebuilt below so the
+  // running balances stay in date order.
+  const backdated = !!body.date && body.date < today;
+  const transactionDate = backdated ? dateOnly(body.date!) : new Date();
   return withTx(async (tx) => {
     const acc = await lockCreditAccount(tx, customerId);
     if (!acc) throw notFound('Credit account');
@@ -243,7 +247,7 @@ export async function adjust(actor: Actor, customerId: string, body: AdjustmentB
     let balanceAfter: bigint;
     let entry: Prisma.CreditLedgerUncheckedCreateInput;
     if (body.type === 'debit') {
-      const bill = await tx.creditBill.create({ data: { customerId, amount, dueDate: dateOnly(addDays(ymdOf(transactionDate), acc.term_days)), createdAt: transactionDate } });
+      const bill = await tx.creditBill.create({ data: { customerId, amount, dueDate: dateOnly(addDays(backdated ? body.date! : today, acc.term_days)), createdAt: transactionDate } });
       balanceAfter = acc.balance + amount;
       entry = { customerId, type: 'adjustment', refType: 'credit_bill', refId: bill.id, debit: amount, balanceAfter, userId: actor.userId, note: body.reason, at: transactionDate };
     } else {
@@ -269,8 +273,12 @@ export async function adjust(actor: Actor, customerId: string, body: AdjustmentB
         at: transactionDate,
       };
     }
-    const led = await tx.creditLedger.create({ data: entry });
+    let led = await tx.creditLedger.create({ data: entry });
     await tx.creditAccount.update({ where: { customerId }, data: { balance: balanceAfter } });
+    if (backdated) {
+      await rebuildCreditLedger(tx, customerId);
+      led = await tx.creditLedger.findUniqueOrThrow({ where: { id: led.id } });
+    }
     await approvals.consume(tx, `credit_adjust:${led.id}`);
     await audit(tx, actor, {
       action: body.type === 'write_off' ? 'credit.write_off' : 'credit.adjustment',

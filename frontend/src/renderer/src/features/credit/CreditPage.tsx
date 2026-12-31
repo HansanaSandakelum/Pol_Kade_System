@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { useNavigate } from 'react-router-dom';
 import { useQuery } from '@tanstack/react-query';
 import { Search } from 'lucide-react';
 import { Page } from '@renderer/components/layout/AppShell';
@@ -8,12 +9,12 @@ import { useServerList } from '@renderer/hooks/useList';
 import { formatMoney } from '@renderer/lib/money';
 import { fmtDay } from '@renderer/lib/format';
 import type { Aging, CreditAccountRow } from '@renderer/types/api';
-import { CreditAccountDrawer } from './CreditAccountDrawer';
 
 export function CreditPage() {
   const [tab, setTab] = useState<'accounts' | 'aging'>('accounts');
   const [status, setStatus] = useState('');
-  const [open, setOpen] = useState<string | null>(null);
+  const navigate = useNavigate();
+  const open = (customerId: string) => navigate(`/credit/${customerId}`);
   const summary = useQuery({ queryKey: ['credit', 'summary'], queryFn: creditApi.summary });
   const list = useServerList('credit-accounts', creditApi.accounts, { status: status || undefined }, { defaultSort: [{ id: 'balance', desc: true }] });
   const aging = useQuery({ queryKey: ['credit', 'aging'], queryFn: creditApi.aging, enabled: tab === 'aging' });
@@ -87,13 +88,12 @@ export function CreditPage() {
             sorting={list.sorting}
             onSortingChange={list.setSorting}
             page={list.pageProps}
-            onRowClick={(r) => setOpen(r.customerId)}
+            onRowClick={(r) => open(r.customerId)}
           />
         </>
       ) : (
-        <AgingTable data={aging.data} loading={aging.isLoading} onOpen={setOpen} />
+        <AgingTable data={aging.data} loading={aging.isLoading} onOpen={open} />
       )}
-      {open && <CreditAccountDrawer customerId={open} onClose={() => setOpen(null)} />}
     </Page>
   );
 }

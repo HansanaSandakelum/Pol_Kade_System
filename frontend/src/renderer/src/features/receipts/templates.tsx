@@ -2,7 +2,7 @@ import type { ReactNode } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import type { Ledger, Sale, SessionReport, Settings } from '@renderer/types/api';
 import { formatMoney } from '@renderer/lib/money';
-import { fmtDateTime, fmtDay, fmtQty } from '@renderer/lib/format';
+import { fmtDateTime, fmtDay, fmtQty, ledgerTypeLabel } from '@renderer/lib/format';
 import { Code128 } from './code128';
 
 const PAY_LABEL: Record<string, string> = { cash: 'Cash', card: 'Card', credit: 'Credit (on account)', qr: 'QR payment', bank: 'Bank transfer', cheque: 'Cheque', gift_card: 'Gift card', store_credit: 'Store credit', loyalty: 'Loyalty points' };
@@ -269,7 +269,7 @@ export function statementHtml(l: Ledger, s: Settings, range: { from?: string; to
           {l.entries.map((e) => (
             <tr key={e.id} style={{ borderBottom: '1px solid #ddd' }}>
               <td>{fmtDateTime(e.at)}</td>
-              <td>{e.type}</td>
+              <td>{ledgerTypeLabel(e)}</td>
               <td>{e.referenceNo ?? ''}</td>
               <td style={{ textAlign: 'right' }}>{e.debit ? formatMoney(e.debit) : ''}</td>
               <td style={{ textAlign: 'right' }}>{e.credit ? formatMoney(e.credit) : ''}</td>

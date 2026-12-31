@@ -8,6 +8,7 @@ import { SellPage } from './features/sell/SellPage';
 import { SalesHistoryPage } from './features/sales/SalesHistoryPage';
 import { CloseRegisterPage, XReportPage } from './features/session/SessionPages';
 import { CreditPage } from './features/credit/CreditPage';
+import { CreditAccountPage } from './features/credit/CreditAccountPage';
 import { CustomersPage } from './features/customers/CustomersPage';
 import { CatalogPage } from './features/catalog/CatalogPage';
 import { InventoryPage } from './features/inventory/InventoryPage';
@@ -35,6 +36,7 @@ export function AppRoutes() {
           <Route path="register/x-report" element={<Guard any={['session.open_close']}><XReportPage /></Guard>} />
           <Route path="sales" element={<Guard any={['sale.reprint', 'reports.view_all', 'reports.view_own']}><SalesHistoryPage /></Guard>} />
           <Route path="credit" element={<Guard any={['credit.give', 'credit.receive_payment']}><CreditPage /></Guard>} />
+          <Route path="credit/:customerId" element={<Guard any={['credit.give', 'credit.receive_payment']}><CreditAccountPage /></Guard>} />
           <Route path="customers" element={<Guard any={['customers.manage', 'credit.give']}><CustomersPage /></Guard>} />
           <Route path="catalog" element={<Guard any={['catalog.manage']}><CatalogPage /></Guard>} />
           <Route path="inventory" element={<Guard any={['inventory.adjust', 'inventory.stocktake_approve']}><InventoryPage /></Guard>} />

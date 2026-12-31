@@ -153,14 +153,32 @@ describe('credit payments, returns, voids', () => {
     expect((await api().get('/api/v1/credit/verify').set(auth(admin))).body.data.ok).toBe(true);
   });
 
-  it('ledger rows are append-only at the database level', async () => {
+  it('database guards: sales are never deleted, no credit for walk-in', async () => {
+    // Credit statement rows may be corrected or hard-deleted since migration
+    // 20261231090000_hard_delete_credit_statement; sales stay protected.
     const p = await createProduct(admin, { sellingPrice: 1000, trackStock: false });
     const c = await quickCredit(cashier, 'Test', '0770000005');
     await creditSale(c.id, p.id, 1, 1000);
-    await expect(prisma.$executeRaw`UPDATE credit_ledger SET debit = 1`).rejects.toThrow(/append-only/);
     await expect(prisma.$executeRaw`DELETE FROM sales`).rejects.toThrow(/never be deleted/);
     const walkIn = await prisma.customer.findFirstOrThrow({ where: { isWalkInDefault: true } });
     await expect(prisma.creditAccount.create({ data: { customerId: walkIn.id, creditLimit: 1n, termDays: 1 } })).rejects.toThrow(/walk-in/);
+  });
+
+  it('dated adjustments keep the running balance in date order', async () => {
+    const p = await createProduct(admin, { sellingPrice: 10000, trackStock: false });
+    const c = await quickCredit(cashier, 'Kamal', '0770000006');
+    await creditSale(c.id, p.id, 1, 10000);
+    // Today's adjustment sorts after today's sale.
+    const today = await api().post(`/api/v1/credit/accounts/${c.id}/adjustments`).set(auth(admin)).send({ type: 'debit', amount: 500, reason: 'Today' });
+    expect(today.body.data.ledgerEntry.balanceAfter).toBe(10500);
+    // A backdated one goes before the sale and the later balances are rebuilt.
+    const back = await api().post(`/api/v1/credit/accounts/${c.id}/adjustments`).set(auth(admin)).send({ type: 'debit', amount: 2000, reason: 'Old notebook', date: '2026-01-05' });
+    expect(back.status).toBe(201);
+    expect(back.body.data.ledgerEntry.balanceAfter).toBe(2000);
+    expect(back.body.data.credit.balance).toBe(12500);
+    const rows = await prisma.creditLedger.findMany({ where: { customerId: c.id }, orderBy: [{ at: 'asc' }, { id: 'asc' }] });
+    expect(rows.map((r) => Number(r.balanceAfter))).toEqual([2000, 12000, 12500]);
+    expect((await api().get('/api/v1/credit/verify').set(auth(admin))).body.data.ok).toBe(true);
   });
 
   it('every registered customer is a credit customer', async () => {

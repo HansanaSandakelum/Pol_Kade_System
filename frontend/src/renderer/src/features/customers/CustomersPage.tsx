@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { useNavigate } from 'react-router-dom';
 import { useForm } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
 import { z } from 'zod';
@@ -16,7 +17,6 @@ import { useCan } from '@renderer/stores/authStore';
 import { useSettingsData } from '@renderer/hooks/useAppData';
 import { toast } from '@renderer/stores/toastStore';
 import type { Customer } from '@renderer/types/api';
-import { CreditAccountDrawer } from '../credit/CreditAccountDrawer';
 import { QuickCreditForm } from '../sell/CustomerDialogs';
 import { ImportDialog, exportFile } from '../catalog/ImportExport';
 
@@ -246,7 +246,7 @@ function CustomerForm({ customer, onClose }: { customer: Customer | null; onClos
 
 function CustomerProfile({ id, onClose, onEdit }: { id: string; onClose: () => void; onEdit: (c: Customer) => void }) {
   const [tab, setTab] = useState<'overview' | 'sales' | 'loyalty'>('overview');
-  const [creditOpen, setCreditOpen] = useState(false);
+  const navigate = useNavigate();
   const c = useQuery({ queryKey: ['customer', id], queryFn: () => customersApi.get(id) });
   const sales = useQuery({ queryKey: ['customer', id, 'sales'], queryFn: () => customersApi.sales(id, { pageSize: 200 }) });
   const loyalty = useQuery({ queryKey: ['customer', id, 'loyalty'], queryFn: () => customersApi.loyalty(id), enabled: tab === 'loyalty' });
@@ -269,7 +269,7 @@ function CustomerProfile({ id, onClose, onEdit }: { id: string; onClose: () => v
           </Button>
         )}
         {c.data.credit && (
-          <Button size="sm" variant="soft" icon={<Wallet className="h-4 w-4" />} onClick={() => setCreditOpen(true)}>
+          <Button size="sm" variant="soft" icon={<Wallet className="h-4 w-4" />} onClick={() => navigate(`/credit/${id}`)}>
             Credit book
           </Button>
         )}
@@ -332,7 +332,6 @@ function CustomerProfile({ id, onClose, onEdit }: { id: string; onClose: () => v
           </table>
         </div>
       )}
-      {creditOpen && <CreditAccountDrawer customerId={id} onClose={() => setCreditOpen(false)} />}
     </Drawer>
   );
 }
