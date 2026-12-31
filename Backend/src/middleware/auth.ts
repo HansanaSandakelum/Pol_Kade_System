@@ -2,7 +2,7 @@ import type { NextFunction, Request, Response } from 'express';
 import { prisma } from '../db/prisma';
 import { AppError } from '../lib/errors';
 import { signAccess, verifyAccess } from '../lib/tokens';
-import { ROLE_MATRIX } from '../lib/permissions';
+import { effectivePermissions } from '../lib/permissions';
 
 export interface Actor {
   userId: string;
@@ -36,9 +36,7 @@ export async function authenticate(req: Request, _res: Response, next: NextFunct
     throw new AppError('PASSWORD_CHANGE_REQUIRED', 'Please change your password before continuing');
   }
 
-  const rolePermissions = new Set<string>(user.role.permissions);
-  const matrix = ROLE_MATRIX[user.role.name as 'Admin' | 'Manager' | 'Cashier'];
-  if (matrix) for (const permission of matrix) rolePermissions.add(permission);
+  const rolePermissions = new Set<string>(effectivePermissions(user.role));
 
   const actor: Actor = {
     userId: user.id,

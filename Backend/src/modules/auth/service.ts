@@ -1,4 +1,5 @@
 import argon2 from 'argon2';
+import { effectivePermissions } from '../../lib/permissions';
 import { prisma } from '../../db/prisma';
 import { audit } from '../../lib/audit';
 import { AppError } from '../../lib/errors';
@@ -72,7 +73,7 @@ export async function login(input: { username?: string; password?: string; userI
     token,
     user: publicUser(updated),
     role: { id: user.role.id, name: user.role.name },
-    permissions: user.role.permissions,
+    permissions: effectivePermissions(user.role),
     register: register ? { id: register.id, code: register.code, name: register.name, outletId: register.outletId } : null,
     mustChangePassword: updated.mustChangePassword,
   };
@@ -84,7 +85,7 @@ export async function me(actor: Actor) {
   return {
     user: publicUser(user),
     role: { id: user.role.id, name: user.role.name },
-    permissions: user.role.permissions,
+    permissions: effectivePermissions(user.role),
     register: register ? { id: register.id, code: register.code, name: register.name, outletId: register.outletId } : null,
     outletId: actor.outletId,
   };
@@ -117,7 +118,7 @@ export async function verifyPin(actor: Actor, pin: string, permission: string) {
     await audit(prisma, actor, { action: 'auth.override_failed', reason: `wrong pin for ${permission}` });
     throw new AppError('UNAUTHORIZED', 'Invalid PIN');
   }
-  if (!mgr.role.permissions.includes(permission)) {
+  if (!effectivePermissions(mgr.role).includes(permission)) {
     await audit(prisma, actor, { action: 'auth.override_denied', overrideByUserId: mgr.id, reason: permission });
     throw new AppError('FORBIDDEN', `${mgr.name} does not have permission ${permission}`, { permission });
   }

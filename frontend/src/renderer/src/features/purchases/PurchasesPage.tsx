@@ -445,7 +445,7 @@ function PoDrawer({ id, onClose, onReceive, onChanged }: { id: string; onClose: 
             <tbody>
               {p.lines.map((l) => (
                 <tr key={l.id} className="border-t border-line/60">
-                  <td className="py-1.5">{l.product?.name}</td>
+                  <td className="py-1.5">{l.product?.name ?? <span className="text-muted">Deleted product</span>}</td>
                   <td className="text-right tabular-nums">{fmtQty(l.qtyOrdered)}</td>
                   <td className="text-right tabular-nums">{fmtQty(l.qtyReceived)}</td>
                   <td className="text-right tabular-nums">{formatMoney(l.unitCost)}</td>
@@ -837,7 +837,7 @@ function GrnDetailsPanel({ grn, onPaid }: { grn: Grn; onPaid: () => void }) {
           <tbody>
             {grn.lines?.map((line) => (
               <tr key={line.id} className="border-t border-line/60">
-                <td className="py-1.5">{line.product?.name}</td>
+                <td className="py-1.5">{line.product?.name ?? <span className="text-muted">Deleted product</span>}</td>
                 <td className="text-right tabular-nums">
                   {fmtQty(line.qty)}
                   {line.freeQty > 0 && ` + ${fmtQty(line.freeQty)} free`}

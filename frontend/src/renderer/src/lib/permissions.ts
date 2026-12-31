@@ -28,6 +28,7 @@ export const PERMISSIONS = [
   'users.manage',
   'settings.manage',
   'backup.manage',
+  'data.reset',
 ] as const;
 export type Permission = (typeof PERMISSIONS)[number];
 
@@ -36,5 +37,5 @@ export const PERMISSION_GROUPS: { title: string; items: Permission[] }[] = [
   { title: 'Credit', items: ['credit.give', 'credit.override', 'credit.receive_payment', 'credit.adjust', 'credit.limit_change'] },
   { title: 'Register', items: ['session.open_close', 'session.close_with_variance'] },
   { title: 'Back office', items: ['reports.view_all', 'reports.view_own', 'catalog.manage', 'inventory.adjust', 'inventory.stocktake_approve', 'purchases.manage', 'expenses.manage', 'expenses.cash_out', 'customers.manage'] },
-  { title: 'Administration', items: ['users.manage', 'settings.manage', 'backup.manage'] },
+  { title: 'Administration', items: ['users.manage', 'settings.manage', 'backup.manage', 'data.reset'] },
 ];

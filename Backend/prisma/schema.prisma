@@ -484,6 +484,7 @@ model CreditBill {
   id             String                    @id @default(uuid(7)) @db.Uuid
   customerId     String                    @map("customer_id") @db.Uuid
   saleId         String?                   @unique @map("sale_id") @db.Uuid
+  receiptNo      String?                   @map("receipt_no")
   amount         BigInt
   paidAmount     BigInt                    @default(0) @map("paid_amount")
   returnedAmount BigInt                    @default(0) @map("returned_amount")

@@ -426,6 +426,8 @@ export interface CreditBill {
   id: ID;
   customerId: ID;
   saleId: ID | null;
+  /** receipt number of the sale (kept even if the sales history was deleted) */
+  receiptNo?: string | null;
   amount: Money;
   paidAmount: Money;
   returnedAmount: Money;

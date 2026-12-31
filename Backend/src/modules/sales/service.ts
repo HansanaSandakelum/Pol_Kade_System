@@ -436,7 +436,7 @@ export async function createSale(actor: Actor, input: CreateSaleInput): Promise<
       if (creditAccount && pay.creditAmount > 0n) {
         const balanceAfter = creditAccount.balance + pay.creditAmount;
         const dueDate = addDays(today, creditAccount.term_days);
-        await tx.creditBill.create({ data: { customerId: customer.id, saleId: sale.id, amount: pay.creditAmount, dueDate: dateOnly(dueDate) } });
+        await tx.creditBill.create({ data: { customerId: customer.id, saleId: sale.id, receiptNo, amount: pay.creditAmount, dueDate: dateOnly(dueDate) } });
         await tx.creditLedger.create({
           data: { customerId: customer.id, type: 'sale', refType: 'sale', refId: sale.id, referenceNo: receiptNo, debit: pay.creditAmount, balanceAfter, userId: actor.userId },
         });

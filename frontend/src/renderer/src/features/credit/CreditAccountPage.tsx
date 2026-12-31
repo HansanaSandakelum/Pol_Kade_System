@@ -165,7 +165,7 @@ export function CreditAccountPage() {
                   {(bills.data ?? []).map((b) => (
                     <tr key={b.id} className="border-b border-line/60">
                       <td className="py-2">
-                        {b.sale?.receiptNo ?? 'Adjustment'}
+                        {b.sale?.receiptNo ?? b.receiptNo ?? 'Adjustment'}
                         <div className="text-[12px] text-muted">{fmtDay(b.sale?.businessDate ?? b.createdAt)}</div>
                       </td>
                       <td className={b.overdue ? 'font-medium text-danger' : ''}>

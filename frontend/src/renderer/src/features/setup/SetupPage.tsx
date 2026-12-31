@@ -22,16 +22,18 @@ import { fmtDateTime, fromNow } from '@renderer/lib/format';
 import { PERMISSION_GROUPS } from '@renderer/lib/permissions';
 import { HIDDEN_METHODS, SOON_METHODS } from '@renderer/lib/payments';
 import type { PaymentMethod, Role, Settings, User } from '@renderer/types/api';
+import { ResetDataSection } from './ResetDataSection';
 import { printReceiptHtml, openDrawer, saveFile } from '../receipts/print';
 import i18n from '@renderer/i18n';
 import { DEFAULT_CONFIG, type PrinterInfo } from '@shared/types/ipc';
 
-type Section = 'shop' | 'users' | 'tax' | 'payments' | 'receipt' | 'hardware' | 'credit' | 'stock' | 'backup' | 'cloud' | 'connection' | 'language' | 'outlets' | 'about';
+type Section = 'shop' | 'users' | 'tax' | 'payments' | 'receipt' | 'hardware' | 'credit' | 'stock' | 'backup' | 'cloud' | 'connection' | 'language' | 'outlets' | 'reset' | 'about';
 
 export function SetupPage() {
   const canSettings = useCan('settings.manage');
   const canUsers = useCan('users.manage');
   const canBackup = useCan('backup.manage');
+  const canReset = useCan('data.reset');
   const sections: { key: Section; label: string; show: boolean }[] = [
     { key: 'shop', label: 'Shop profile', show: canSettings },
     { key: 'users', label: 'Users & roles', show: canUsers },
@@ -46,6 +48,7 @@ export function SetupPage() {
     { key: 'connection', label: 'Connection', show: true },
     { key: 'language', label: 'Appearance & language', show: true },
     { key: 'outlets', label: 'Outlets & registers', show: canSettings },
+    { key: 'reset', label: 'Reset data', show: canReset },
     { key: 'about', label: 'About', show: true },
   ];
   const visible = sections.filter((s) => s.show);
@@ -83,6 +86,7 @@ export function SetupPage() {
           {sec === 'connection' && <ConnectionSection />}
           {sec === 'language' && <LanguageSection />}
           {sec === 'outlets' && <OutletsSection />}
+          {sec === 'reset' && <ResetDataSection />}
           {sec === 'about' && <AboutSection />}
         </div>
       </div>

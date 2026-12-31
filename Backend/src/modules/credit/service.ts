@@ -370,6 +370,15 @@ export async function openBills(customerId: string) {
   });
 }
 
+/** The credit bill a sale/return statement row belongs to: by sale (normal) or by bill id
+    (after Reset data deleted the sales history, the rows point at the bill itself). */
+function billForEntry(tx: Db, customerId: string, entry: { refType: string | null; refId: string | null }) {
+  if (!entry.refId) return null;
+  return entry.refType === 'credit_bill'
+    ? tx.creditBill.findFirst({ where: { customerId, id: entry.refId } })
+    : tx.creditBill.findFirst({ where: { customerId, saleId: entry.refId } });
+}
+
 async function rebuildCreditLedger(tx: Db, customerId: string) {
   const entries = await tx.creditLedger.findMany({
     where: { customerId },
@@ -469,9 +478,9 @@ export async function updateLedgerEntry(
           ...(body.note ? { note: body.note } : {}),
         },
       });
-    } else if (entry.type === 'sale' && entry.refType === 'sale' && entry.refId) {
+    } else if (entry.type === 'sale' && (entry.refType === 'sale' || entry.refType === 'credit_bill') && entry.refId) {
       if (newAmount) {
-        const bill = await tx.creditBill.findFirst({ where: { customerId, saleId: entry.refId } });
+        const bill = await billForEntry(tx, customerId, entry);
         if (bill) await tx.creditBill.update({ where: { id: bill.id }, data: { amount: newAmount, status: billStatus({ ...bill, amount: newAmount }) } });
       }
       await tx.creditLedger.update({
@@ -482,9 +491,9 @@ export async function updateLedgerEntry(
           ...(body.note ? { note: body.note } : {}),
         },
       });
-    } else if (entry.type === 'return' && entry.refType === 'sale' && entry.refId) {
+    } else if (entry.type === 'return' && (entry.refType === 'sale' || entry.refType === 'credit_bill') && entry.refId) {
       if (newAmount) {
-        const bill = await tx.creditBill.findFirst({ where: { customerId, saleId: entry.refId } });
+        const bill = await billForEntry(tx, customerId, entry);
         if (bill) {
           const returnedAmount = newAmount;
           await tx.creditBill.update({ where: { id: bill.id }, data: { returnedAmount, status: billStatus({ ...bill, returnedAmount }) } });
@@ -567,11 +576,11 @@ async function hardDeleteOne(tx: Tx, actor: Actor, customerId: string, entryId: 
       await tx.creditPaymentTender.deleteMany({ where: { paymentId: payment.id } });
       await tx.creditPayment.delete({ where: { id: payment.id } });
     }
-  } else if (entry.type === 'sale' && entry.refType === 'sale' && entry.refId) {
-    const bill = await tx.creditBill.findFirst({ where: { customerId, saleId: entry.refId } });
+  } else if (entry.type === 'sale' && (entry.refType === 'sale' || entry.refType === 'credit_bill') && entry.refId) {
+    const bill = await billForEntry(tx, customerId, entry);
     if (bill) await deleteCreditBillHard(tx, bill.id);
-  } else if (entry.type === 'return' && entry.refType === 'sale' && entry.refId) {
-    const bill = await tx.creditBill.findFirst({ where: { customerId, saleId: entry.refId } });
+  } else if (entry.type === 'return' && (entry.refType === 'sale' || entry.refType === 'credit_bill') && entry.refId) {
+    const bill = await billForEntry(tx, customerId, entry);
     if (bill) {
       const returnedAmount = bill.returnedAmount - entry.credit;
       await tx.creditBill.update({

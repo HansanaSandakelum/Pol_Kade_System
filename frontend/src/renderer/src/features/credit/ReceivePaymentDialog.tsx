@@ -169,7 +169,7 @@ export function ReceivePaymentDialog({ customerId, customerName, phone, balance,
       toast.success(`Payment ${formatMoney(total)} received`, `New balance ${formatMoney(r.balance)}`);
       if (hasCash) void openDrawer();
       if (printIt && settings) {
-        const labels = new Map((bills.data ?? []).map((b) => [b.id, b.sale?.receiptNo ?? 'Adjustment']));
+        const labels = new Map((bills.data ?? []).map((b) => [b.id, b.sale?.receiptNo ?? b.receiptNo ?? 'Adjustment']));
         void printReceiptHtml(
           paymentReceiptHtml(
             {
@@ -355,7 +355,7 @@ export function ReceivePaymentDialog({ customerId, customerName, phone, balance,
             {(bills.data ?? []).map((b) => (
               <div key={b.id} className="flex items-center gap-3 px-3 py-2 text-sm">
                 <span className="flex-1">
-                  {b.sale?.receiptNo ?? 'Adjustment'} <span className="text-muted">· due {fmtDay(b.dueDate)}</span>
+                  {b.sale?.receiptNo ?? b.receiptNo ?? 'Adjustment'} <span className="text-muted">· due {fmtDay(b.dueDate)}</span>
                 </span>
                 <span className="w-28 text-right text-muted tabular-nums">{formatMoney(b.outstanding)}</span>
                 <div className="w-36">

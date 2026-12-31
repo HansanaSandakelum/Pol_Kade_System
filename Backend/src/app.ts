@@ -13,6 +13,7 @@ import { maintenanceGuard } from './middleware/maintenance';
 import { requestId } from './middleware/requestId';
 import { authRouter } from './modules/auth/routes';
 import { backupRouter } from './modules/backup/routes';
+import { resetRouter } from './modules/reset/routes';
 import {
   brandsRouter,
   categoriesRouter,
@@ -140,6 +141,7 @@ export function buildApp(opts: { mode?: "shop" | "cloud" } = {}) {
   api.use('/expense-categories', expenseCategoriesRouter);
   api.use('/reports', reportsRouter);
   api.use('/backup', backupRouter);
+  api.use('/reset', resetRouter);
   api.use('/sync', syncRouter);
   app.use('/api/v1', api);
 

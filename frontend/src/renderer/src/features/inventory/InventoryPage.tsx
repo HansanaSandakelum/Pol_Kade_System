@@ -544,7 +544,7 @@ function MovementsTab() {
   const list = useServerList('inventory-movements', inventoryApi.movements, { productId: productId ?? undefined, type: type || undefined }, { pageSize: 50 });
   const columns: ColumnDef<StockMovement, unknown>[] = [
     { id: 'at', header: 'Date', cell: ({ row }) => fmtDateTime(row.original.at) },
-    { id: 'product', header: 'Product', cell: ({ row }) => row.original.product?.name },
+    { id: 'product', header: 'Product', cell: ({ row }) => row.original.product?.name ?? <span className="text-muted">Deleted product</span> },
     { id: 'type', header: 'Type', cell: ({ row }) => <Badge tone="olive">{row.original.type.replace('_', ' ')}</Badge> },
     { id: 'qty', header: 'Qty', meta: { align: 'right' }, cell: ({ row }) => <span className={row.original.qty < 0 ? 'text-danger' : 'text-success'}>{row.original.qty > 0 ? '+' : ''}{fmtQty(row.original.qty)}</span> },
     { id: 'unitCost', header: 'Unit cost', meta: { align: 'right' }, cell: ({ row }) => formatMoney(row.original.unitCost) },

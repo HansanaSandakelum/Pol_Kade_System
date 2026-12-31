@@ -29,6 +29,7 @@ export const PERMISSIONS = [
   'users.manage',
   'settings.manage',
   'backup.manage',
+  'data.reset',
 ] as const;
 
 export type Permission = (typeof PERMISSIONS)[number];
@@ -53,7 +54,7 @@ export const OVERRIDABLE = new Set<string>([
 
 export const ROLE_MATRIX: Record<'Admin' | 'Manager' | 'Cashier', readonly string[]> = {
   Admin: PERMISSIONS,
-  Manager: PERMISSIONS.filter((p) => !['users.manage', 'settings.manage'].includes(p)),
+  Manager: PERMISSIONS.filter((p) => !['users.manage', 'settings.manage', 'data.reset'].includes(p)),
   Cashier: [
     'sale.create',
     'sale.hold',
@@ -65,3 +66,14 @@ export const ROLE_MATRIX: Record<'Admin' | 'Manager' | 'Cashier', readonly strin
     'reports.view_own',
   ],
 };
+
+/**
+ * Stored role permissions plus the built-in matrix for the system roles, so permissions added in
+ * a new version (e.g. data.reset) reach existing installs without re-seeding.
+ */
+export function effectivePermissions(role: { name: string; permissions: readonly string[] }): string[] {
+  const set = new Set<string>(role.permissions);
+  const matrix = ROLE_MATRIX[role.name as keyof typeof ROLE_MATRIX];
+  if (matrix) for (const p of matrix) set.add(p);
+  return [...set];
+}
