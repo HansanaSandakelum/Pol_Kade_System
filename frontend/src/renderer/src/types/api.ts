@@ -368,7 +368,7 @@ export interface Customer {
   isWalkInDefault: boolean;
   createdAt: string;
   group?: { id: ID; name: string; priceType: string } | null;
-  creditAccount?: { creditLimit: Money; balance: Money; blocked: boolean; status: CreditStatus; termDays: number; enabled: boolean } | null;
+  creditAccount?: { creditLimit: Money; balance: Money; blocked: boolean; status: CreditStatus; termDays: number; enabled: boolean; overdueAmount?: Money } | null;
   credit?: CreditSnapshot | null;
 }
 export interface CreditAccountRow {
