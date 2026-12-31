@@ -60,6 +60,16 @@ export function CustomersPage() {
         );
       },
     },
+    {
+      id: 'overdue',
+      header: 'Overdue',
+      enableSorting: false,
+      meta: { align: 'right' },
+      cell: ({ row }) => {
+        const amount = row.original.creditAccount?.overdueAmount ?? 0;
+        return amount > 0 ? <span className="font-medium text-danger">{formatMoney(amount)}</span> : '—';
+      },
+    },
     { id: 'createdAt', header: 'Since', accessorKey: 'createdAt', cell: ({ getValue }) => fmtDate(getValue() as string) },
   ];
 
@@ -279,7 +289,11 @@ function CustomerProfile({ id, onClose, onEdit }: { id: string; onClose: () => v
           <KpiStat label="Total spend" value={formatMoney(spend)} delta={`${valid.length} visits`} />
           <KpiStat label="Average basket" value={formatMoney(valid.length ? Math.round(spend / valid.length) : 0)} />
           <KpiStat label="Last visit" value={valid[0] ? fmtDate(valid[0].createdAt) : '—'} delta={`${returns} sales with returns`} />
-          <KpiStat label="Credit owed" value={c.data.credit ? formatMoney(c.data.credit.balance) : 'No credit'} delta={c.data.credit ? `Limit ${formatMoney(c.data.credit.creditLimit)}` : undefined} />
+          <KpiStat
+            label="Credit owed"
+            value={c.data.credit ? formatMoney(c.data.credit.balance) : 'No credit'}
+            delta={c.data.credit ? `Limit ${formatMoney(c.data.credit.creditLimit)} · Overdue ${formatMoney(c.data.credit.overdueAmount)}${c.data.credit.oldestOverdueDays ? ` · ${c.data.credit.oldestOverdueDays} days` : ''}` : undefined}
+          />
           {c.data.notes && <p className="col-span-2 rounded-xl bg-card p-4 text-sm">{c.data.notes}</p>}
         </div>
       )}
