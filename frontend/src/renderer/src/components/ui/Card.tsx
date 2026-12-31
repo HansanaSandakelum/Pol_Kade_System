@@ -15,7 +15,7 @@ export function Card({ title, actions, children, className, bodyClassName, subti
   return (
     <section className={cn('rounded-panel bg-card', className)}>
       {(title || actions) && (
-        <header className="flex items-start justify-between gap-3 px-5 pb-2 pt-5">
+        <header className="flex items-start justify-between gap-3 px-4 pb-1.5 pt-3.5">
           <div className="min-w-0">
             {title && <h3 className="text-[15px] font-medium leading-snug text-ink">{title}</h3>}
             {subtitle && <p className="mt-0.5 text-[13px] text-muted">{subtitle}</p>}
@@ -23,7 +23,7 @@ export function Card({ title, actions, children, className, bodyClassName, subti
           {actions && <div className="flex shrink-0 items-center gap-2">{actions}</div>}
         </header>
       )}
-      <div className={cn('px-5 pb-5', !(title || actions) && 'pt-5', bodyClassName)}>{children}</div>
+      <div className={cn('px-4 pb-3.5', !(title || actions) && 'pt-3.5', bodyClassName)}>{children}</div>
     </section>
   );
 }
@@ -46,7 +46,7 @@ export function KpiStat({ label, value, delta, tone }: { label: string; value: R
   const len = text?.length ?? 0;
   const max = len >= 14 ? 24 : len >= 11 ? 26 : 30;
   return (
-    <div className="flex min-w-0 flex-col rounded-panel bg-card p-5 [container-type:inline-size]">
+    <div className="flex min-w-0 flex-col rounded-panel bg-card px-4 py-3 [container-type:inline-size]">
       <p className="truncate text-[13px] leading-5 text-muted" title={label}>
         {label}
       </p>
@@ -153,12 +153,24 @@ export function ProductThumb({ url, size = 40, className }: { url?: string | nul
   );
 }
 
+/** One-line product cell for tables: small picture (optional), name, then the SKU in small grey text. */
+export function ProductCell({ name, sku, imageUrl, thumb = false, badge }: { name: ReactNode; sku?: string | null; imageUrl?: string | null; thumb?: boolean; badge?: ReactNode }) {
+  return (
+    <div className="flex min-w-0 items-center gap-2">
+      {thumb && <ProductThumb url={imageUrl} size={24} className="rounded-md" />}
+      <span className="truncate font-medium">{name}</span>
+      {badge}
+      {sku && <span className="shrink-0 font-mono text-[11px] text-muted">{sku}</span>}
+    </div>
+  );
+}
+
 export function PageHeader({ title, subtitle, actions }: { title: ReactNode; subtitle?: ReactNode; actions?: ReactNode }) {
   return (
-    <div className="mb-5 flex flex-wrap items-end justify-between gap-4">
+    <div className="mb-3 flex flex-wrap items-end justify-between gap-3">
       <div className="min-w-0">
-        <h1 className="text-[28px] font-normal leading-tight tracking-tight text-ink">{title}</h1>
-        {subtitle && <p className="mt-1 text-sm text-muted">{subtitle}</p>}
+        <h1 className="text-[22px] font-normal leading-tight tracking-tight text-ink">{title}</h1>
+        {subtitle && <p className="mt-0.5 text-[13px] text-muted">{subtitle}</p>}
       </div>
       {actions && <div className="flex flex-wrap items-center gap-2">{actions}</div>}
     </div>

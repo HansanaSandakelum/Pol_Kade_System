@@ -14,6 +14,7 @@ export const PERMISSIONS = [
   'credit.receive_payment',
   'credit.adjust',
   'credit.limit_change',
+  'credit.statement_manage',
   'session.open_close',
   'session.close_with_variance',
   'reports.view_all',

@@ -1,4 +1,4 @@
-import { useState, type ReactNode } from 'react';
+import { useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import {
   flexRender,
   getCoreRowModel,
@@ -37,9 +37,49 @@ export interface DataTableProps<T> {
   page?: { page: number; pageSize: number; total: number; onPage: (p: number) => void };
   className?: string;
   rowClassName?: (row: T) => string | undefined;
+  /**
+   * Height of the scrolling body (the header row stays visible). Default "fit": down to the bottom of the window, so the
+   * pagination bar is always on screen. A CSS length sets it; "none" = no limit (the page scrolls instead).
+   */
+  maxHeight?: 'fit' | 'none' | (string & {});
 }
 
-export function DataTable<T>({ data, columns, loading, sorting, onSortingChange, columnVisibility, onRowClick, empty, footer, page, className, rowClassName }: DataTableProps<T>) {
+const PAGER_HEIGHT = 37;
+/** Space kept under a fitted table: the page's bottom padding plus a little air. */
+const FIT_GAP = 16;
+/** A fitted table never gets shorter than this, even low on a long page (it then scrolls inside). */
+const MIN_FIT = 280;
+
+/**
+ * Max height that lets an element reach the bottom of its scroll area: the app's <main>, or the window inside dialogs.
+ * Re-measured when the window or the content above changes size.
+ */
+function useFitHeight(enabled: boolean, reserve: number) {
+  const ref = useRef<HTMLDivElement>(null);
+  const [height, setHeight] = useState<number>();
+  useLayoutEffect(() => {
+    const el = ref.current;
+    if (!enabled || !el) return;
+    const scroller = el.closest('main');
+    const measure = () => {
+      const top = el.getBoundingClientRect().top;
+      const available = scroller ? scroller.clientHeight - (top - scroller.getBoundingClientRect().top + scroller.scrollTop) : window.innerHeight - top;
+      setHeight(Math.max(MIN_FIT, Math.floor(available - reserve)));
+    };
+    measure();
+    const ro = new ResizeObserver(measure);
+    ro.observe(scroller ?? document.body);
+    if (scroller?.firstElementChild) ro.observe(scroller.firstElementChild);
+    window.addEventListener('resize', measure);
+    return () => {
+      ro.disconnect();
+      window.removeEventListener('resize', measure);
+    };
+  }, [enabled, reserve]);
+  return [ref, height] as const;
+}
+
+export function DataTable<T>({ data, columns, loading, sorting, onSortingChange, columnVisibility, onRowClick, empty, footer, page, className, rowClassName, maxHeight = 'fit' }: DataTableProps<T>) {
   const [localSort, setLocalSort] = useState<SortingState>([]);
   const manual = !!onSortingChange;
   const table = useReactTable({
@@ -52,12 +92,15 @@ export function DataTable<T>({ data, columns, loading, sorting, onSortingChange,
     getSortedRowModel: manual ? undefined : getSortedRowModel(),
   });
   const pages = page ? Math.max(1, Math.ceil(page.total / page.pageSize)) : 1;
+  const hasPager = !!page && page.total > page.pageSize;
+  const [fitRef, fitHeight] = useFitHeight(maxHeight === 'fit', hasPager ? PAGER_HEIGHT + FIT_GAP : FIT_GAP);
+  const bodyMax = maxHeight === 'fit' ? fitHeight : maxHeight === 'none' ? undefined : maxHeight;
 
   return (
-    <div className={cn('overflow-hidden rounded-panel bg-card px-2', className)}>
-      <div className="overflow-x-auto">
-        <table className="w-full border-collapse text-sm">
-          <thead>
+    <div className={cn('overflow-hidden rounded-panel bg-card px-1', className)}>
+      <div ref={fitRef} className="overflow-auto" style={{ maxHeight: bodyMax }}>
+        <table className="w-full border-collapse text-[13px]">
+          <thead className="sticky top-0 z-10 bg-card shadow-[0_1px_0_rgb(var(--c-line)/0.7)]">
             {table.getHeaderGroups().map((hg) => (
               <tr key={hg.id} className="border-b border-line/70">
                 {hg.headers.map((h) => {
@@ -68,7 +111,7 @@ export function DataTable<T>({ data, columns, loading, sorting, onSortingChange,
                     <th
                       key={h.id}
                       style={{ width: h.column.columnDef.meta?.width }}
-                      className={cn('whitespace-nowrap px-4 pb-3 pt-4 text-label font-normal text-muted', align === 'right' ? 'text-right' : align === 'center' ? 'text-center' : 'text-left')}
+                      className={cn('whitespace-nowrap px-3 py-2 text-label font-normal text-muted', align === 'right' ? 'text-right' : align === 'center' ? 'text-center' : 'text-left')}
                     >
                       {h.isPlaceholder ? null : sortable ? (
                         <button className={cn('inline-flex items-center gap-1 hover:text-ink', dir && 'text-ink')} onClick={h.column.getToggleSortingHandler()}>
@@ -89,7 +132,7 @@ export function DataTable<T>({ data, columns, loading, sorting, onSortingChange,
               ? Array.from({ length: 6 }).map((_, i) => (
                   <tr key={i} className="border-b border-line/60">
                     {table.getVisibleLeafColumns().map((c) => (
-                      <td key={c.id} className="px-4 py-3">
+                      <td key={c.id} className="px-3 py-1.5">
                         <Skeleton className="h-4 w-full" />
                       </td>
                     ))}
@@ -104,7 +147,7 @@ export function DataTable<T>({ data, columns, loading, sorting, onSortingChange,
                     {row.getVisibleCells().map((cell) => {
                       const align = cell.column.columnDef.meta?.align ?? 'left';
                       return (
-                        <td key={cell.id} className={cn('px-4 py-3 text-ink', align === 'right' && 'text-right tabular-nums', align === 'center' && 'text-center')}>
+                        <td key={cell.id} className={cn('px-3 py-1.5 text-ink', align === 'right' && 'text-right tabular-nums', align === 'center' && 'text-center')}>
                           {flexRender(cell.column.columnDef.cell, cell.getContext())}
                         </td>
                       );
@@ -116,8 +159,8 @@ export function DataTable<T>({ data, columns, loading, sorting, onSortingChange,
         </table>
       </div>
       {!loading && data.length === 0 && (empty ?? <EmptyState title="Nothing here yet" />)}
-      {page && page.total > page.pageSize && (
-        <div className="flex items-center justify-between border-t border-line px-4 py-2.5 text-[13px] text-muted">
+      {hasPager && (
+        <div className="flex items-center justify-between border-t border-line px-3 text-[13px] text-muted" style={{ height: PAGER_HEIGHT }}>
           <span>
             {(page.page - 1) * page.pageSize + 1}–{Math.min(page.page * page.pageSize, page.total)} of {page.total}
           </span>

@@ -54,7 +54,7 @@ export function PurchasesPage() {
         }
       />
       <Tabs
-        className="mb-5"
+        className="mb-3"
         value={tab}
         onChange={setTab}
         items={[

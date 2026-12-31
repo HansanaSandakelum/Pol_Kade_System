@@ -17,7 +17,7 @@ import {
   MoneyInput,
   NumberInput,
   PageHeader,
-  ProductThumb,
+  ProductCell,
   Select,
   Tabs,
   type ColumnDef,
@@ -45,7 +45,7 @@ export function CatalogPage() {
     <Page>
       <PageHeader title="Catalog" subtitle="Products, prices, barcodes and promotions." />
       <Tabs
-        className="mb-5"
+        className="mb-3"
         value={tab}
         onChange={setTab}
         items={[
@@ -164,17 +164,7 @@ function ProductsTab() {
       id: 'name',
       header: 'Product',
       accessorKey: 'name',
-      cell: ({ row }) => (
-        <div className="flex items-center gap-3">
-          <ProductThumb url={row.original.imageUrl} />
-          <div>
-            <p className="font-medium">
-              {row.original.name} {!row.original.active && <Badge>inactive</Badge>}
-            </p>
-            <p className="text-[12px] text-muted">{row.original.sku}</p>
-          </div>
-        </div>
-      ),
+      cell: ({ row }) => <ProductCell thumb name={row.original.name} sku={row.original.sku} imageUrl={row.original.imageUrl} badge={!row.original.active && <Badge>inactive</Badge>} />,
     },
     { id: 'category', header: 'Category', enableSorting: false, cell: ({ row }) => row.original.category?.name ?? '—' },
     { id: 'costPrice', header: 'Cost', accessorKey: 'costPrice', enableSorting: false, meta: { align: 'right' }, cell: ({ getValue }) => formatMoney(getValue() as number) },
@@ -214,7 +204,7 @@ function ProductsTab() {
           </Select>
         </FilterItem>
       </FilterBar>
-      <div className="my-4 flex flex-wrap items-center gap-2">
+      <div className="my-2.5 flex flex-wrap items-center gap-2">
         <span className="text-sm text-muted">{selected.size ? `${selected.size} selected` : `${list.total} products`}</span>
         <div className="flex-1" />
         <Button variant="secondary" size="sm" icon={<Tag className="h-4 w-4" />} disabled={!selected.size} onClick={() => setDialog('labels')}>

@@ -2,7 +2,7 @@ import { forwardRef, useEffect, useState, type InputHTMLAttributes, type ReactNo
 import * as SwitchPrimitive from '@radix-ui/react-switch';
 import { ChevronsUpDown } from 'lucide-react';
 import { cn } from '@renderer/lib/cn';
-import { parseMoney, toRupees } from '@renderer/lib/money';
+import { getMoneyFormat, parseMoney, toRupees } from '@renderer/lib/money';
 
 const base =
   'w-full rounded-2xl border border-line/70 bg-raised px-4 text-sm text-ink placeholder:text-muted/70 transition-colors hover:border-line focus:border-accent focus:bg-card focus:outline-none focus:ring-4 focus:ring-accent/15 disabled:opacity-60 disabled:text-muted';
@@ -14,7 +14,7 @@ export const Input = forwardRef<HTMLInputElement, InputHTMLAttributes<HTMLInputE
   if (leading) {
     return (
       <div className="relative">
-        <span className="pointer-events-none absolute left-4 top-1/2 -translate-y-1/2 text-muted">{leading}</span>
+        <span className="absolute -translate-y-1/2 pointer-events-none left-4 top-1/2 text-muted">{leading}</span>
         <input ref={ref} className={cn(base, 'h-10 pl-10', invalid && 'border-danger', className)} {...rest} />
       </div>
     );
@@ -32,7 +32,7 @@ export const Select = forwardRef<HTMLSelectElement, SelectHTMLAttributes<HTMLSel
       <select ref={ref} className={cn(base, 'h-10 appearance-none pr-9', className)} {...rest}>
         {children}
       </select>
-      <ChevronsUpDown className="pointer-events-none absolute right-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted" />
+      <ChevronsUpDown className="absolute w-4 h-4 -translate-y-1/2 pointer-events-none right-3 top-1/2 text-muted" />
     </div>
   );
 });
@@ -59,6 +59,16 @@ export function Field({ label, error, hint, children, className, required }: { l
 }
 
 /** Money input in rupees; value/onChange in cents. */
+const formatMoneyInput = (input: string) => {
+  const cleaned = input.replace(/[^0-9.]/g, '');
+  const [whole = '', ...decimalParts] = cleaned.split('.');
+  const decimal = decimalParts.join('').slice(0, 2);
+  const hasDecimal = cleaned.includes('.');
+  const thousands = getMoneyFormat().thousands;
+  const groupedWhole = whole.replace(/\B(?=(\d{3})+(?!\d))/g, thousands);
+  return `${groupedWhole}${hasDecimal ? '.' : ''}${decimal}`;
+};
+
 export function MoneyInput({ value, onChange, className, autoFocus, placeholder, disabled, id, onEnter }: {
   value: number | null;
   onChange: (cents: number | null) => void;
@@ -69,10 +79,10 @@ export function MoneyInput({ value, onChange, className, autoFocus, placeholder,
   id?: string;
   onEnter?: () => void;
 }) {
-  const [text, setText] = useState(value === null ? '' : String(toRupees(value)));
+  const [text, setText] = useState(value === null ? '' : formatMoneyInput(String(toRupees(value))));
   useEffect(() => {
     const parsed = parseMoney(text);
-    if (parsed !== value) setText(value === null ? '' : String(toRupees(value)));
+    if (parsed !== value) setText(value === null ? '' : formatMoneyInput(String(toRupees(value))));
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [value]);
   return (
@@ -85,7 +95,7 @@ export function MoneyInput({ value, onChange, className, autoFocus, placeholder,
       placeholder={placeholder ?? '0.00'}
       className={cn('text-right tabular-nums', className)}
       onChange={(e) => {
-        const t = e.target.value.replace(/[^0-9.,]/g, '').replace(',', '.');
+        const t = formatMoneyInput(e.target.value);
         setText(t);
         onChange(parseMoney(t));
       }}

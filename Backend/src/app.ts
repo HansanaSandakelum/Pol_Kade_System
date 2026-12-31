@@ -94,6 +94,12 @@ export function buildApp(opts: { mode?: "shop" | "cloud" } = {}) {
   if (mode === 'shop') app.use(maintenanceGuard);
 
   const api = Router();
+  // API answers are never cached by the browser. A cached answer (replayed on "304 Not Modified") would bring back the
+  // X-Access-Token it carried, i.e. an old login, which the app would then use and get logged out with.
+  api.use((_req, res, next) => {
+    res.setHeader('Cache-Control', 'no-store');
+    next();
+  });
   api.use('/health', healthRouter);
   if (mode === 'cloud') {
     api.use('/sync', cloudSyncRouter);

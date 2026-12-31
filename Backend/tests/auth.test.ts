@@ -13,6 +13,14 @@ describe('auth, PIN login and manager override', () => {
     expect(res.body.data.role.name).toBe('Cashier');
   });
 
+  it('API answers are never cached by the browser (a replayed answer would bring back an old X-Access-Token)', async () => {
+    const admin = await login('admin');
+    const res = await api().get('/api/v1/settings').set(auth(admin));
+    expect(res.status).toBe(200);
+    expect(res.headers['cache-control']).toBe('no-store');
+    expect((await api().get('/api/v1/health')).headers['cache-control']).toBe('no-store');
+  });
+
   it('rejects wrong password with UNAUTHORIZED and audits it', async () => {
     const res = await api().post('/api/v1/auth/login').send({ username: 'cashier', password: 'nope' });
     expect(res.status).toBe(401);

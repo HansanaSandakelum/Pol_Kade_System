@@ -12,10 +12,10 @@ export function Modal({ open, onClose, title, description, children, footer, siz
   description?: ReactNode;
   children: ReactNode;
   footer?: ReactNode;
-  size?: 'sm' | 'md' | 'lg' | 'xl' | 'full';
+  size?: 'sm' | 'md' | 'lg' | 'xl' | 'full' | 'screen';
   className?: string;
 }) {
-  const w = { sm: 'max-w-md', md: 'max-w-xl', lg: 'max-w-3xl', xl: 'max-w-5xl', full: 'max-w-[1200px] h-[92vh]' }[size];
+  const w = { sm: 'max-w-md', md: 'max-w-xl', lg: 'max-w-3xl', xl: 'max-w-5xl', full: 'max-w-[1200px] h-[92vh]', screen: 'max-w-none h-[calc(100vh-32px)] max-h-[calc(100vh-32px)]' }[size];
   return (
     <Dialog.Root open={open} onOpenChange={(o) => !o && onClose()}>
       <Dialog.Portal>
@@ -41,12 +41,16 @@ export function Modal({ open, onClose, title, description, children, footer, siz
   );
 }
 
-export function Drawer({ open, onClose, title, children, footer, width = 520 }: { open: boolean; onClose: () => void; title: ReactNode; children: ReactNode; footer?: ReactNode; width?: number }) {
+export function Drawer({ open, onClose, title, children, footer, width = 520, fullScreen = false }: { open: boolean; onClose: () => void; title: ReactNode; children: ReactNode; footer?: ReactNode; width?: number; fullScreen?: boolean }) {
   return (
     <Dialog.Root open={open} onOpenChange={(o) => !o && onClose()}>
       <Dialog.Portal>
         <Dialog.Overlay className="fixed inset-0 z-40 bg-[rgb(20_18_30/0.4)] backdrop-blur-[2px]" />
-        <Dialog.Content aria-describedby={undefined} className="fixed inset-y-0 right-0 z-50 flex max-w-[95vw] flex-col rounded-l-[28px] bg-card shadow-pop focus:outline-none" style={{ width }}>
+        <Dialog.Content
+          aria-describedby={undefined}
+          className={fullScreen ? 'fixed inset-0 z-50 flex flex-col bg-card shadow-pop focus:outline-none' : 'fixed inset-y-0 right-0 z-50 flex max-w-[95vw] flex-col rounded-l-[28px] bg-card shadow-pop focus:outline-none'}
+          style={fullScreen ? undefined : { width }}
+        >
           <div className="flex items-center justify-between px-6 pb-3 pt-5">
             <Dialog.Title className="text-lg font-medium text-ink">{title}</Dialog.Title>
             <Dialog.Close className="rounded-full bg-raised p-2 text-muted hover:bg-ink/10 hover:text-ink" aria-label="Close">

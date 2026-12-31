@@ -18,7 +18,7 @@ export function useServerList<T, F extends Record<string, string | number | bool
   const [search, setSearch] = useState('');
   const [sorting, setSorting] = useState<SortingState>(opts.defaultSort ?? []);
   const debounced = useDebounced(search);
-  const pageSize = opts.pageSize ?? 25;
+  const pageSize = opts.pageSize ?? 50;
   const sort = sorting[0] ? `${sorting[0].id}:${sorting[0].desc ? 'desc' : 'asc'}` : undefined;
   const filterKey = JSON.stringify(filters);
   useEffect(() => setPage(1), [debounced, filterKey, sort]);

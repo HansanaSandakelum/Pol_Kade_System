@@ -11,6 +11,8 @@ import { PaginationQuery, z, zBoolQ, zCentsNonNeg, zId, zYmd } from '../../lib/z
 import { Approvals } from '../../lib/override';
 import { creditSnapshot, ensureCreditAccount, quickCredit } from '../credit/service';
 import { getSettings } from '../settings/service';
+import { accountStatus, outstanding } from '../../lib/creditMath';
+import { businessDate, ymdOf } from '../../lib/dates';
 
 export const customersRouter = Router();
 const base = '/customers';
@@ -141,7 +143,9 @@ route(customersRouter, base, {
     }
     if (query.hasCredit !== undefined) where.creditAccount = query.hasCredit ? { isNot: null } : { is: null };
     if (query.groupId) where.groupId = query.groupId;
-    const [items, total] = await Promise.all([
+    const settings = await getSettings();
+    const today = businessDate(new Date(), settings.locale.timezone);
+    const [items, total, openBills] = await Promise.all([
       prisma.customer.findMany({
         where,
         include: { creditAccount: true, group: { select: { id: true, name: true, priceType: true } } },
@@ -149,8 +153,36 @@ route(customersRouter, base, {
         ...pageArgs(query),
       }),
       prisma.customer.count({ where }),
+      prisma.creditBill.findMany({
+        where: { status: { in: ['open', 'partial'] } },
+        select: { customerId: true, amount: true, paidAmount: true, returnedAmount: true, writtenOff: true, dueDate: true, status: true },
+      }),
     ]);
-    return listResult(items, query, total);
+    const billsByCustomer = new Map<string, (typeof openBills)[number][]>();
+    for (const bill of openBills) {
+      const list = billsByCustomer.get(bill.customerId) ?? [];
+      list.push(bill);
+      billsByCustomer.set(bill.customerId, list);
+    }
+    const liveItems = items.map((item) => {
+      if (!item.creditAccount) return item;
+      const bills = (billsByCustomer.get(item.id) ?? []).map((bill) => ({
+        ...bill,
+        dueDate: ymdOf(bill.dueDate),
+        createdAt: new Date(),
+      }));
+      return {
+        ...item,
+        creditAccount: {
+          ...item.creditAccount,
+          status: accountStatus(item.creditAccount, bills, today, settings.credit.dueSoonDays),
+          overdueAmount: bills
+            .filter((bill) => bill.dueDate < today)
+            .reduce((sum, bill) => sum + outstanding(bill), 0n),
+        },
+      };
+    });
+    return listResult(liveItems, query, total);
   },
 });
 

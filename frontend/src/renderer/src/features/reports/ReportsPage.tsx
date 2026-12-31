@@ -5,7 +5,7 @@ import { ChevronDown, FileDown, Printer, SlidersHorizontal } from 'lucide-react'
 import * as Popover from '@radix-ui/react-popover';
 import * as DropdownMenu from '@radix-ui/react-dropdown-menu';
 import { Page } from '@renderer/components/layout/AppShell';
-import { Badge, Button, Checkbox, DataTable, DateRangePicker, EmptyState, FilterBar, FilterItem, KpiStat, ProductThumb, Select, SegmentedControl, Spinner, Tabs, type ColumnDef } from '@renderer/components/ui';
+import { Badge, Button, Checkbox, DataTable, DateRangePicker, EmptyState, FilterBar, FilterItem, KpiStat, ProductCell, Select, SegmentedControl, Spinner, Tabs, type ColumnDef } from '@renderer/components/ui';
 import { reportsApi, type SalesReport } from '@renderer/api/reports';
 import { brandsApi, categoriesApi } from '@renderer/api/catalog';
 import { purchasesApi, usersApi } from '@renderer/api/backoffice';
@@ -43,9 +43,9 @@ export function ReportsPage() {
   const items = viewAll ? all : all.filter((t) => t.value === 'sales');
   return (
     <div>
-      <div className="px-6 pt-6">
-        <h1 className="mb-5 text-[30px] font-bold tracking-tight">Reports</h1>
-        <Tabs items={items} value={tab} onChange={setTab} />
+      <div className="mx-auto w-full max-w-[1600px] px-1 pt-1">
+        <h1 className="mb-3 text-[22px] font-normal leading-tight tracking-tight text-ink">Reports</h1>
+        <Tabs className="mb-3" items={items} value={tab} onChange={setTab} />
       </div>
       <Page>{tab === 'sales' ? <SalesReportView /> : <GenericReport name={tab} />}</Page>
     </div>
@@ -83,13 +83,7 @@ function SalesReportView() {
         accessorKey: 'label',
         cell: ({ row }) =>
           type === 'product' ? (
-            <div className="flex items-center gap-3">
-              <ProductThumb url={row.original.imageUrl} />
-              <div>
-                <p className="font-medium">{row.original.label}</p>
-                <p className="text-[12px] text-muted">{row.original.sku}</p>
-              </div>
-            </div>
+            <ProductCell thumb name={row.original.label} sku={row.original.sku} imageUrl={row.original.imageUrl} />
           ) : (
             <span className="font-medium">{row.original.label}</span>
           ),

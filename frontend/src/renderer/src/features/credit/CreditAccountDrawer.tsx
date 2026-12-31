@@ -1,10 +1,11 @@
 import { useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { Ban, Copy, FileDown, HandCoins, Printer, Scale, ShieldCheck } from 'lucide-react';
+import { Ban, Copy, Download, Edit2, FileDown, HandCoins, Printer, Scale, ShieldCheck, Trash2 } from 'lucide-react';
 import {
   Badge,
   Button,
   Checkbox,
+  ConfirmDialog,
   DateRangePicker,
   Drawer,
   Field,
@@ -21,19 +22,42 @@ import {
 import { creditApi, customersApi } from '@renderer/api/customers';
 import { errorMessage } from '@renderer/api/client';
 import { formatMoney } from '@renderer/lib/money';
-import { fmtDateTime, fmtDay } from '@renderer/lib/format';
-import { useCan } from '@renderer/stores/authStore';
+import { fmtDateTime, fmtDay, ymd } from '@renderer/lib/format';
+import { useAuthStore, useCan } from '@renderer/stores/authStore';
 import { toast } from '@renderer/stores/toastStore';
 import { useSettingsData } from '@renderer/hooks/useAppData';
 import { statementHtml } from '../receipts/templates';
 import { ReceivePaymentDialog } from './ReceivePaymentDialog';
-import { printDocument, saveAsPdf } from '../receipts/print';
+import { printDocument, saveAsPdf, saveFile } from '../receipts/print';
+import type { LedgerEntry } from '@renderer/types/api';
+
+function statementEntriesCsv(entries: LedgerEntry[], openingBalance: number) {
+  const escape = (value: string) => `"${value.replace(/"/g, '""')}"`;
+  const rows = [
+    ['Date', 'Type', 'Reference', 'Debit', 'Credit', 'Balance'],
+    ['Opening balance', '', '', '', '', formatMoney(openingBalance)],
+    ...entries.map((entry) => [
+      fmtDateTime(entry.at),
+      entry.type,
+      entry.referenceNo ?? entry.note ?? '',
+      entry.debit ? formatMoney(entry.debit) : '',
+      entry.credit ? formatMoney(entry.credit) : '',
+      formatMoney(entry.balanceAfter),
+    ]),
+  ];
+  return `\uFEFF${rows.map((row) => row.map((value) => escape(String(value))).join(',')).join('\r\n')}`;
+}
 
 export function CreditAccountDrawer({ customerId, onClose }: { customerId: string; onClose: () => void }) {
   const qc = useQueryClient();
   const [tab, setTab] = useState<'ledger' | 'bills'>('bills');
   const [range, setRange] = useState<{ from: string; to: string }>({ from: '', to: '' });
   const [dialog, setDialog] = useState<null | 'pay' | 'adjust' | 'limits' | 'reminder'>(null);
+  const [editEntry, setEditEntry] = useState<LedgerEntry | null>(null);
+  const [deleteMode, setDeleteMode] = useState(false);
+  const [selectedEntries, setSelectedEntries] = useState<Set<string>>(new Set());
+  const [bulkDeleteOpen, setBulkDeleteOpen] = useState(false);
+  const [bulkDeleting, setBulkDeleting] = useState(false);
   const settings = useSettingsData();
   const customer = useQuery({ queryKey: ['customer', customerId], queryFn: () => customersApi.get(customerId) });
   const bills = useQuery({ queryKey: ['credit', 'bills', customerId], queryFn: () => creditApi.openBills(customerId) });
@@ -41,6 +65,8 @@ export function CreditAccountDrawer({ customerId, onClose }: { customerId: strin
   const canPay = useCan('credit.receive_payment');
   const canAdjust = useCan('credit.adjust');
   const canLimit = useCan('credit.limit_change');
+  const role = useAuthStore((s) => s.role);
+  const canStatementManage = useCan('credit.statement_manage') || role?.name === 'Admin' || role?.name === 'Manager';
   const c = customer.data;
   const cr = c?.credit;
   const refresh = () => {
@@ -50,7 +76,7 @@ export function CreditAccountDrawer({ customerId, onClose }: { customerId: strin
   };
 
   return (
-    <Drawer open onClose={onClose} title={c?.name ?? 'Credit account'} width={820}>
+    <Drawer open onClose={onClose} title={c?.name ?? 'Credit account'} fullScreen>
       {!c ? (
         <Spinner />
       ) : (
@@ -73,20 +99,20 @@ export function CreditAccountDrawer({ customerId, onClose }: { customerId: strin
               </div>
               <div className="flex flex-wrap gap-2">
                 {canPay && (
-                  <Button icon={<HandCoins className="h-4 w-4" />} onClick={() => setDialog('pay')} disabled={cr.balance <= 0}>
+                  <Button icon={<HandCoins className="w-4 h-4" />} onClick={() => setDialog('pay')} disabled={cr.balance <= 0}>
                     Receive payment
                   </Button>
                 )}
-                <Button variant="secondary" icon={<Copy className="h-4 w-4" />} onClick={() => setDialog('reminder')}>
+                <Button variant="secondary" icon={<Copy className="w-4 h-4" />} onClick={() => setDialog('reminder')}>
                   Reminder message
                 </Button>
                 {canLimit && (
-                  <Button variant="secondary" icon={<ShieldCheck className="h-4 w-4" />} onClick={() => setDialog('limits')}>
+                  <Button variant="secondary" icon={<ShieldCheck className="w-4 h-4" />} onClick={() => setDialog('limits')}>
                     Limit / block
                   </Button>
                 )}
                 {canAdjust && (
-                  <Button variant="secondary" icon={<Scale className="h-4 w-4" />} onClick={() => setDialog('adjust')}>
+                  <Button variant="secondary" icon={<Scale className="w-4 h-4" />} onClick={() => setDialog('adjust')}>
                     Adjust / write off
                   </Button>
                 )}
@@ -130,7 +156,7 @@ export function CreditAccountDrawer({ customerId, onClose }: { customerId: strin
                       </td>
                       <td className="text-right tabular-nums">{formatMoney(b.amount)}</td>
                       <td className="text-right tabular-nums">{formatMoney(b.paidAmount + b.returnedAmount + b.writtenOff)}</td>
-                      <td className="text-right font-semibold tabular-nums">{formatMoney(b.outstanding)}</td>
+                      <td className="font-semibold text-right tabular-nums">{formatMoney(b.outstanding)}</td>
                       <td className="text-right">
                         <StatusPill status={b.status} />
                       </td>
@@ -148,15 +174,60 @@ export function CreditAccountDrawer({ customerId, onClose }: { customerId: strin
             )
           ) : (
             <div>
-              <div className="mb-3 flex items-center justify-between gap-2">
+              <div className="flex items-center justify-between gap-2 mb-3">
                 <DateRangePicker from={range.from} to={range.to} onChange={setRange} />
                 <div className="flex gap-2">
-                  <Button variant="secondary" size="sm" icon={<Printer className="h-4 w-4" />} disabled={!ledger.data || !settings} onClick={() => void printDocument(statementHtml(ledger.data!, settings!, range))}>
+                  <Button variant="secondary" size="sm" icon={<Printer className="w-4 h-4" />} disabled={!ledger.data || !settings} onClick={() => void printDocument(statementHtml(ledger.data!, settings!, range))}>
                     Print
                   </Button>
-                  <Button variant="secondary" size="sm" icon={<FileDown className="h-4 w-4" />} disabled={!ledger.data || !settings} onClick={() => void saveAsPdf(statementHtml(ledger.data!, settings!, range), `Statement ${c.name}`)}>
+                  <Button variant="secondary" size="sm" icon={<FileDown className="w-4 h-4" />} disabled={!ledger.data || !settings} onClick={() => void saveAsPdf(statementHtml(ledger.data!, settings!, range), `Statement ${c.name}`)}>
                     PDF
                   </Button>
+                  {canStatementManage && (
+                    deleteMode ? (
+                      <>
+                        <Button
+                          variant="secondary"
+                          size="sm"
+                          icon={<Download className="w-4 h-4" />}
+                          disabled={!selectedEntries.size}
+                          onClick={() => {
+                            const entries = (ledger.data?.entries ?? []).filter((entry) => selectedEntries.has(entry.id));
+                            const csv = statementEntriesCsv(entries, ledger.data?.openingBalance ?? 0);
+                            const safeName = c.name.replace(/[<>:"/\\|?*\u0000-\u001f]/g, '_').trim() || 'Customer';
+                            void saveFile(
+                              new TextEncoder().encode(csv),
+                              `Statement ${safeName} - before delete.csv`,
+                              [{ name: 'CSV', extensions: ['csv'] }],
+                            );
+                          }}
+                        >
+                          Export
+                        </Button>
+                        <Button
+                          variant="danger"
+                          size="sm"
+                          icon={<Trash2 className="w-4 h-4" />}
+                          disabled={!selectedEntries.size}
+                          onClick={() => setBulkDeleteOpen(true)}
+                        >
+                          Delete selected ({selectedEntries.size})
+                        </Button>
+                        <Button variant="secondary" size="sm" onClick={() => { setDeleteMode(false); setSelectedEntries(new Set()); }}>
+                          Cancel
+                        </Button>
+                      </>
+                    ) : (
+                      <Button
+                        variant="secondary"
+                        size="sm"
+                        icon={<Trash2 className="w-4 h-4" />}
+                        onClick={() => setDeleteMode(true)}
+                        aria-label="Delete statement rows"
+                        title="Delete statement rows"
+                      />
+                    )
+                  )}
                 </div>
               </div>
               {ledger.isLoading ? (
@@ -165,29 +236,80 @@ export function CreditAccountDrawer({ customerId, onClose }: { customerId: strin
                 <table className="w-full text-sm">
                   <thead>
                     <tr className="border-b border-line text-label text-muted">
+                      {deleteMode && canStatementManage && (
+                        <th className="w-10 py-2 text-left">
+                          <Checkbox
+                            checked={
+                              (ledger.data?.entries ?? []).length > 0 &&
+                              (ledger.data?.entries ?? []).every((e) => selectedEntries.has(e.id))
+                            }
+                            onChange={(checked) => {
+                              const entries = ledger.data?.entries ?? [];
+                              setSelectedEntries(checked ? new Set(entries.map((e) => e.id)) : new Set());
+                            }}
+                          />
+                        </th>
+                      )}
                       <th className="py-2 text-left">Date</th>
                       <th className="text-left">Type</th>
                       <th className="text-left">Reference</th>
                       <th className="text-right">Debit</th>
                       <th className="text-right">Credit</th>
                       <th className="text-right">Balance</th>
+                      {canStatementManage && <th className="w-20 text-right">Actions</th>}
                     </tr>
                   </thead>
                   <tbody>
                     <tr className="border-b border-line/60 text-muted">
-                      <td className="py-2" colSpan={5}>
+                      {deleteMode && canStatementManage && <td />}
+                      <td className="py-2" colSpan={deleteMode && canStatementManage ? 6 : 5}>
                         Opening balance
                       </td>
                       <td className="text-right tabular-nums">{formatMoney(ledger.data?.openingBalance)}</td>
                     </tr>
                     {(ledger.data?.entries ?? []).map((e) => (
-                      <tr key={e.id} className="border-b border-line/60">
+                      <tr
+                        key={e.id}
+                        className={`border-b border-line/60 ${deleteMode ? 'cursor-pointer select-none hover:bg-raised/60' : ''}`}
+                        onClick={deleteMode && canStatementManage ? () => {
+                          setSelectedEntries((current) => {
+                            const next = new Set(current);
+                            if (next.has(e.id)) next.delete(e.id);
+                            else next.add(e.id);
+                            return next;
+                          });
+                        } : undefined}
+                      >
+                        {deleteMode && canStatementManage && (
+                          <td className="py-2" onClick={(event) => event.stopPropagation()}>
+                            <Checkbox
+                              checked={selectedEntries.has(e.id)}
+                              onChange={(checked) => {
+                                setSelectedEntries((current) => {
+                                  const next = new Set(current);
+                                  if (checked) next.add(e.id);
+                                  else next.delete(e.id);
+                                  return next;
+                                });
+                              }}
+                            />
+                          </td>
+                        )}
                         <td className="py-2">{fmtDateTime(e.at)}</td>
                         <td className="capitalize">{e.type.replace('_', ' ')}</td>
                         <td className="text-muted">{e.referenceNo ?? e.note ?? ''}</td>
                         <td className="text-right tabular-nums">{e.debit ? formatMoney(e.debit) : ''}</td>
                         <td className="text-right tabular-nums text-success">{e.credit ? formatMoney(e.credit) : ''}</td>
-                        <td className="text-right font-medium tabular-nums">{formatMoney(e.balanceAfter)}</td>
+                        <td className="font-medium text-right tabular-nums">{formatMoney(e.balanceAfter)}</td>
+                        {canStatementManage && (
+                          <td className="text-right" onClick={(event) => event.stopPropagation()}>
+                            <div className="flex justify-end gap-1">
+                              <button type="button" className="rounded-lg p-1.5 text-muted hover:bg-raised hover:text-ink" onClick={() => setEditEntry(e)} aria-label="Edit statement row" title="Edit">
+                                <Edit2 className="h-4 w-4" />
+                              </button>
+                            </div>
+                          </td>
+                        )}
                       </tr>
                     ))}
                   </tbody>
@@ -203,16 +325,94 @@ export function CreditAccountDrawer({ customerId, onClose }: { customerId: strin
       {dialog === 'adjust' && <AdjustDialog customerId={customerId} onClose={() => setDialog(null)} onDone={refresh} />}
       {dialog === 'limits' && cr && <LimitsDialog customerId={customerId} current={cr} onClose={() => setDialog(null)} onDone={refresh} />}
       {dialog === 'reminder' && <ReminderDialog customerId={customerId} onClose={() => setDialog(null)} />}
+      {editEntry && (
+        <StatementEntryDialog
+          customerId={customerId}
+          entry={editEntry}
+          onClose={() => setEditEntry(null)}
+          onDone={() => {
+            refresh();
+            void ledger.refetch();
+          }}
+        />
+      )}
+      <ConfirmDialog
+        open={bulkDeleteOpen}
+        onClose={() => setBulkDeleteOpen(false)}
+        title={`Permanently delete ${selectedEntries.size} statement row${selectedEntries.size === 1 ? '' : 's'}?`}
+        message="This permanently removes the selected statement rows and recalculates the customer's credit balance. This action cannot be undone."
+        confirmLabel="Delete selected"
+        danger
+        requireReason
+        loading={bulkDeleting}
+        onConfirm={(reason) => {
+          if (!selectedEntries.size) return;
+          setBulkDeleting(true);
+          void creditApi.removeLedgerEntries(customerId, Array.from(selectedEntries), reason)
+            .then(() => {
+              toast.success(`${selectedEntries.size} statement row${selectedEntries.size === 1 ? '' : 's'} deleted`);
+              setBulkDeleteOpen(false);
+              setDeleteMode(false);
+              setSelectedEntries(new Set());
+              refresh();
+              void ledger.refetch();
+            })
+            .catch((e) => toast.error('Not deleted', errorMessage(e)))
+            .finally(() => setBulkDeleting(false));
+        }}
+      />
     </Drawer>
+  );
+}
+
+function StatementEntryDialog({ customerId, entry, onClose, onDone }: { customerId: string; entry: LedgerEntry; onClose: () => void; onDone: () => void }) {
+  const [amount, setAmount] = useState<number | null>(entry.debit || entry.credit);
+  const [date, setDate] = useState(() => entry.at.slice(0, 10));
+  const [note, setNote] = useState(entry.note ?? '');
+  const canChangeAmount = true;
+  const m = useMutation({
+    mutationFn: () => creditApi.updateLedgerEntry(customerId, entry.id, { amount: canChangeAmount ? (amount ?? undefined) : undefined, date, note: note.trim() || undefined }),
+    onSuccess: () => {
+      toast.success('Statement row updated');
+      onDone();
+      onClose();
+    },
+    onError: (e) => toast.error('Not updated', errorMessage(e)),
+  });
+  return (
+    <Modal
+      open
+      onClose={onClose}
+      title="Edit statement row"
+      size="sm"
+      footer={
+        <Button loading={m.isPending} disabled={(canChangeAmount && !amount) || note.trim().length < 3} onClick={() => m.mutate()}>
+          Save
+        </Button>
+      }
+    >
+      {canChangeAmount && (
+        <Field label="Amount">
+          <MoneyInput value={amount} onChange={setAmount} />
+        </Field>
+      )}
+      <Field label="Date" className="mt-4">
+        <Input type="date" value={date} onChange={(e) => setDate(e.target.value)} />
+      </Field>
+      <Field label="Reason / note" required className="mt-4">
+        <Input value={note} onChange={(e) => setNote(e.target.value)} />
+      </Field>
+    </Modal>
   );
 }
 
 function AdjustDialog({ customerId, onClose, onDone }: { customerId: string; onClose: () => void; onDone: () => void }) {
   const [type, setType] = useState<'debit' | 'credit' | 'write_off'>('write_off');
+  const [date, setDate] = useState(() => ymd());
   const [amount, setAmount] = useState<number | null>(null);
   const [reason, setReason] = useState('');
   const m = useMutation({
-    mutationFn: () => creditApi.adjust(customerId, { type, amount: amount!, reason }),
+    mutationFn: () => creditApi.adjust(customerId, { type, amount: amount!, reason, date }),
     onSuccess: (r) => {
       toast.success('Adjustment saved', `Balance ${formatMoney(r.credit.balance)}`);
       onDone();
@@ -239,6 +439,9 @@ function AdjustDialog({ customerId, onClose, onDone }: { customerId: string; onC
           <option value="credit">Reduce balance (correction)</option>
           <option value="debit">Increase balance (old debt)</option>
         </Select>
+      </Field>
+      <Field label="Date" className="mt-4">
+        <Input type="date" value={date} onChange={(e) => setDate(e.target.value)} />
       </Field>
       <Field label="Amount" className="mt-4">
         <MoneyInput value={amount} onChange={setAmount} />
@@ -273,7 +476,7 @@ function LimitsDialog({ customerId, current, onClose, onDone }: { customerId: st
         <Field label="Payment term (days)">
           <NumberInput value={term} onChange={setTerm} min={0} />
         </Field>
-        <Checkbox checked={blocked} onChange={setBlocked} label={<span className="flex items-center gap-1"><Ban className="h-4 w-4" /> Block credit for this customer</span>} />
+        <Checkbox checked={blocked} onChange={setBlocked} label={<span className="flex items-center gap-1"><Ban className="w-4 h-4" /> Block credit for this customer</span>} />
         {blocked && (
           <Field label="Reason">
             <Input value={reason} onChange={(e) => setReason(e.target.value)} />
@@ -295,7 +498,7 @@ function ReminderDialog({ customerId, onClose }: { customerId: string; onClose: 
       size="md"
       footer={
         <Button
-          icon={<Copy className="h-4 w-4" />}
+          icon={<Copy className="w-4 h-4" />}
           disabled={!r.data}
           onClick={async () => {
             await navigator.clipboard.writeText(r.data!.text);

@@ -16,6 +16,7 @@ import {
   Modal,
   NumberInput,
   PageHeader,
+  ProductCell,
   SegmentedControl,
   Select,
   Spinner,
@@ -43,7 +44,7 @@ export function InventoryPage() {
     <Page>
       <PageHeader title="Inventory" subtitle="Stock on hand, expiry, adjustments, counts and transfers." />
       <Tabs
-        className="mb-5"
+        className="mb-3"
         value={tab}
         onChange={setTab}
         items={[
@@ -71,7 +72,7 @@ function StockTab() {
   const categories = useQuery({ queryKey: ['categories', 'all'], queryFn: categoriesApi.all });
   const list = useServerList('inventory-stock', inventoryApi.stock, { categoryId: categoryId || undefined, lowStock: low || undefined });
   const columns: ColumnDef<StockRow, unknown>[] = [
-    { id: 'name', header: 'Product', cell: ({ row }) => (<div><p className="font-medium">{row.original.name}</p><p className="text-[12px] text-muted">{row.original.sku}</p></div>) },
+    { id: 'name', header: 'Product', cell: ({ row }) => <ProductCell name={row.original.name} sku={row.original.sku} /> },
     { id: 'category', header: 'Category', accessorKey: 'category', cell: ({ getValue }) => (getValue() as string) ?? '—' },
     {
       id: 'qty',

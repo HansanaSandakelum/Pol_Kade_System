@@ -132,6 +132,7 @@ route(creditRouter, base, {
     type: z.enum(['debit', 'credit', 'write_off']),
     amount: zCentsPos,
     reason: z.string().min(3).max(500),
+    date: zYmd.optional(),
     billId: zId.optional(),
     overrideToken: z.string().optional(),
   }),
@@ -164,4 +165,44 @@ route(creditRouter, base, {
   tags,
   params: Cust,
   handler: ({ params }) => svc.reminderText(params.customerId),
+});
+
+route(creditRouter, base, {
+  method: 'patch',
+  path: '/accounts/:customerId/ledger/:entryId',
+  summary: 'Edit a credit statement entry (Admin / Manager)',
+  tags,
+  permission: 'credit.statement_manage',
+  params: Cust.extend({ entryId: zId }),
+  body: z.object({
+    amount: zCentsPos.optional(),
+    date: zYmd.optional(),
+    note: z.string().trim().min(3).max(500).optional(),
+  }),
+  handler: ({ params, body, actor }) => svc.updateLedgerEntry(actor, params.customerId, params.entryId, body),
+});
+
+route(creditRouter, base, {
+  method: 'delete',
+  path: '/accounts/:customerId/ledger/:entryId',
+  summary: 'Permanently delete a credit statement entry (Admin / Manager)',
+  tags,
+  permission: 'credit.statement_manage',
+  params: Cust.extend({ entryId: zId }),
+  body: z.object({ reason: z.string().trim().min(3).max(500) }),
+  handler: ({ params, body, actor }) => svc.hardDeleteLedgerEntry(actor, params.customerId, params.entryId, body.reason),
+});
+
+route(creditRouter, base, {
+  method: 'delete',
+  path: '/accounts/:customerId/ledger',
+  summary: 'Permanently delete multiple credit statement entries (Admin / Manager)',
+  tags,
+  permission: 'credit.statement_manage',
+  params: Cust,
+  body: z.object({
+    entryIds: z.array(zId).min(1).max(200),
+    reason: z.string().trim().min(3).max(500),
+  }),
+  handler: ({ params, body, actor }) => svc.hardDeleteLedgerEntries(actor, params.customerId, body.entryIds, body.reason),
 });

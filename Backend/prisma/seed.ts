@@ -19,7 +19,7 @@ export async function seedBase(opts: { quiet?: boolean } = {}) {
     const r = await prisma.role.upsert({
       where: { name },
       create: { name, isSystem: true, permissions: [...permissions] },
-      update: { isSystem: true },
+      update: { isSystem: true, permissions: [...permissions] },
     });
     roles[name] = r.id;
   }

@@ -1,5 +1,5 @@
 import { Prisma } from '@prisma/client';
-import { prisma, withTx, type Db } from '../../db/prisma';
+import { prisma, withTx, type Db, type Tx } from '../../db/prisma';
 import { audit } from '../../lib/audit';
 import { accountStatus, agingBuckets, billStatus, fifoAllocate, outstanding, type BillLike } from '../../lib/creditMath';
 import { addDays, businessDate, businessRange, dateOnly, ymdOf } from '../../lib/dates';
@@ -226,6 +226,7 @@ export interface AdjustmentBody {
   type: 'debit' | 'credit' | 'write_off';
   amount: number;
   reason: string;
+  date?: string;
   billId?: string;
 }
 
@@ -234,6 +235,7 @@ export async function adjust(actor: Actor, customerId: string, body: AdjustmentB
   await approvals.require('credit.adjust');
   const settings = await getSettings();
   const today = businessDate(new Date(), settings.locale.timezone);
+  const transactionDate = dateOnly(body.date ?? today);
   return withTx(async (tx) => {
     const acc = await lockCreditAccount(tx, customerId);
     if (!acc) throw notFound('Credit account');
@@ -241,9 +243,9 @@ export async function adjust(actor: Actor, customerId: string, body: AdjustmentB
     let balanceAfter: bigint;
     let entry: Prisma.CreditLedgerUncheckedCreateInput;
     if (body.type === 'debit') {
-      const bill = await tx.creditBill.create({ data: { customerId, amount, dueDate: dateOnly(addDays(today, acc.term_days)) } });
+      const bill = await tx.creditBill.create({ data: { customerId, amount, dueDate: dateOnly(addDays(ymdOf(transactionDate), acc.term_days)), createdAt: transactionDate } });
       balanceAfter = acc.balance + amount;
-      entry = { customerId, type: 'adjustment', refType: 'credit_bill', refId: bill.id, debit: amount, balanceAfter, userId: actor.userId, note: body.reason };
+      entry = { customerId, type: 'adjustment', refType: 'credit_bill', refId: bill.id, debit: amount, balanceAfter, userId: actor.userId, note: body.reason, at: transactionDate };
     } else {
       const bills = await tx.creditBill.findMany({ where: { customerId, status: { in: ['open', 'partial'] }, ...(body.billId ? { id: body.billId } : {}) } });
       if (body.billId && bills.length === 0) throw validation('Bill is not open');
@@ -264,6 +266,7 @@ export async function adjust(actor: Actor, customerId: string, body: AdjustmentB
         balanceAfter,
         userId: actor.userId,
         note: body.reason,
+        at: transactionDate,
       };
     }
     const led = await tx.creditLedger.create({ data: entry });
@@ -356,6 +359,279 @@ export async function openBills(customerId: string) {
   return bills.map((b) => {
     const due = ymdOf(b.dueDate);
     return { ...b, outstanding: outstanding(b), daysPastDue: Math.max(0, Math.round((dateOnly(today).getTime() - b.dueDate.getTime()) / 86_400_000)), overdue: due < today };
+  });
+}
+
+async function rebuildCreditLedger(tx: Db, customerId: string) {
+  const entries = await tx.creditLedger.findMany({
+    where: { customerId },
+    orderBy: [{ at: 'asc' }, { id: 'asc' }],
+  });
+  let balance = 0n;
+  for (const entry of entries) {
+    balance += entry.debit - entry.credit;
+    if (entry.balanceAfter !== balance) {
+      await tx.creditLedger.update({ where: { id: entry.id }, data: { balanceAfter: balance } });
+    }
+  }
+  await tx.creditAccount.update({ where: { customerId }, data: { balance } });
+  return balance;
+}
+
+export async function updateLedgerEntry(
+  actor: Actor,
+  customerId: string,
+  entryId: string,
+  body: { amount?: number; date?: string; note?: string },
+) {
+  const approvals = new Approvals(actor);
+  await approvals.require('credit.statement_manage');
+  return withTx(async (tx) => {
+    const acc = await lockCreditAccount(tx, customerId);
+    if (!acc) throw notFound('Credit account');
+    const entry = await tx.creditLedger.findFirst({ where: { id: entryId, customerId } });
+    if (!entry) throw notFound('Credit ledger entry');
+    const newAmount = body.amount ? BigInt(body.amount) : null;
+    const newAt = body.date ? dateOnly(body.date) : null;
+
+    if (entry.type === 'payment' && entry.refType === 'credit_payment' && entry.refId) {
+      const payment = await tx.creditPayment.findFirst({
+        where: { id: entry.refId, customerId },
+        include: { allocations: true, tenders: true },
+      });
+      if (!payment) throw notFound('Credit payment');
+
+      if (newAmount) {
+        for (const allocation of payment.allocations) {
+          const bill = await tx.creditBill.findUnique({ where: { id: allocation.creditBillId } });
+          if (!bill) throw notFound('Credit bill');
+          const paidAmount = bill.paidAmount - allocation.amount;
+          await tx.creditBill.update({
+            where: { id: bill.id },
+            data: { paidAmount: paidAmount < 0n ? 0n : paidAmount, status: billStatus({ ...bill, paidAmount: paidAmount < 0n ? 0n : paidAmount }) },
+          });
+        }
+        await tx.creditPaymentAllocation.deleteMany({ where: { paymentId: payment.id } });
+
+        const bills = await tx.creditBill.findMany({
+          where: { customerId, status: { in: ['open', 'partial'] } },
+          orderBy: [{ dueDate: 'asc' }, { createdAt: 'asc' }],
+        });
+        const allocationResult = fifoAllocate(bills.map(toBill), newAmount);
+        if (allocationResult.unallocated > 0n) throw validation('Payment amount exceeds available open bills');
+        await tx.creditPaymentAllocation.createMany({
+          data: allocationResult.allocations.map((allocation) => ({ paymentId: payment.id, creditBillId: allocation.billId, amount: allocation.amount })),
+        });
+        for (const allocation of allocationResult.allocations) {
+          const bill = bills.find((item) => item.id === allocation.billId)!;
+          const paidAmount = bill.paidAmount + allocation.amount;
+          await tx.creditBill.update({ where: { id: bill.id }, data: { paidAmount, status: billStatus({ ...bill, paidAmount }) } });
+        }
+
+        await tx.creditPayment.update({ where: { id: payment.id }, data: { amount: newAmount } });
+        if (payment.tenders.length === 1) {
+          await tx.creditPaymentTender.update({ where: { id: payment.tenders[0].id }, data: { amount: newAmount } });
+        } else if (payment.tenders.length > 1) {
+          const oldTenderTotal = payment.tenders.reduce((sum, tender) => sum + tender.amount, 0n);
+          let remaining = newAmount;
+          for (let i = 0; i < payment.tenders.length; i++) {
+            const tender = payment.tenders[i];
+            const amount = i === payment.tenders.length - 1
+              ? remaining
+              : (tender.amount * newAmount) / oldTenderTotal;
+            await tx.creditPaymentTender.update({ where: { id: tender.id }, data: { amount } });
+            remaining -= amount;
+            if (remaining <= 0n && i < payment.tenders.length - 1) throw validation('Payment amount cannot be distributed across the existing tender split');
+          }
+        }
+      }
+      await tx.creditLedger.update({
+        where: { id: entry.id },
+        data: {
+          ...(newAmount ? { credit: newAmount } : {}),
+          ...(newAt ? { at: newAt } : {}),
+          ...(body.note ? { note: body.note } : {}),
+          ...(body.note ? { referenceNo: body.note } : {}),
+        },
+      });
+      await tx.creditPayment.update({
+        where: { id: payment.id },
+        data: {
+          ...(newAt ? { createdAt: newAt } : {}),
+          ...(body.note ? { note: body.note } : {}),
+        },
+      });
+    } else if (entry.type === 'sale' && entry.refType === 'sale' && entry.refId) {
+      if (newAmount) {
+        const bill = await tx.creditBill.findFirst({ where: { customerId, saleId: entry.refId } });
+        if (bill) await tx.creditBill.update({ where: { id: bill.id }, data: { amount: newAmount, status: billStatus({ ...bill, amount: newAmount }) } });
+      }
+      await tx.creditLedger.update({
+        where: { id: entry.id },
+        data: {
+          ...(newAmount ? { debit: newAmount } : {}),
+          ...(newAt ? { at: newAt } : {}),
+          ...(body.note ? { note: body.note } : {}),
+        },
+      });
+    } else if (entry.type === 'return' && entry.refType === 'sale' && entry.refId) {
+      if (newAmount) {
+        const bill = await tx.creditBill.findFirst({ where: { customerId, saleId: entry.refId } });
+        if (bill) {
+          const returnedAmount = newAmount;
+          await tx.creditBill.update({ where: { id: bill.id }, data: { returnedAmount, status: billStatus({ ...bill, returnedAmount }) } });
+        }
+      }
+      await tx.creditLedger.update({
+        where: { id: entry.id },
+        data: {
+          ...(newAmount ? { credit: newAmount } : {}),
+          ...(newAt ? { at: newAt } : {}),
+          ...(body.note ? { note: body.note } : {}),
+        },
+      });
+    } else if (entry.type === 'adjustment' || entry.type === 'write_off') {
+      await tx.creditLedger.update({
+        where: { id: entry.id },
+        data: {
+          ...(newAmount ? (entry.debit > 0n ? { debit: newAmount } : { credit: newAmount }) : {}),
+          ...(newAt ? { at: newAt } : {}),
+          ...(body.note ? { note: body.note } : {}),
+        },
+      });
+      if (entry.refType === 'credit_bill' && entry.refId && newAmount) {
+        if (entry.debit > 0n) {
+          const bill = await tx.creditBill.findUnique({ where: { id: entry.refId } });
+          if (bill) await tx.creditBill.update({ where: { id: bill.id }, data: { amount: newAmount, status: billStatus({ ...bill, amount: newAmount }) } });
+        } else if (entry.credit > 0n) {
+          const billIds = entry.refId.split(',').filter(Boolean);
+          for (const billId of billIds) {
+            const bill = await tx.creditBill.findUnique({ where: { id: billId } });
+            if (bill) await tx.creditBill.update({ where: { id: bill.id }, data: { writtenOff: newAmount, status: billStatus({ ...bill, writtenOff: newAmount }) } });
+          }
+        }
+      }
+    } else {
+      throw validation('This statement entry cannot be edited');
+    }
+
+    const balance = await rebuildCreditLedger(tx, customerId);
+    await approvals.consume(tx, `ledger_edit:${entryId}`);
+    await audit(tx, actor, {
+      action: 'credit.statement_edit',
+      entity: 'credit_ledger',
+      entityId: entryId,
+      before: { balanceAfter: entry.balanceAfter, debit: entry.debit, credit: entry.credit, note: entry.note },
+      after: { amount: body.amount, date: body.date, note: body.note, balance },
+      overrideByUserId: approvals.overrideBy,
+    });
+    return { ledgerEntry: await tx.creditLedger.findUnique({ where: { id: entryId } }), credit: await creditSnapshot(tx, customerId) };
+  });
+}
+
+async function deleteCreditBillHard(tx: Tx, billId: string) {
+  await tx.creditPaymentAllocation.deleteMany({ where: { creditBillId: billId } });
+  await tx.creditBill.delete({ where: { id: billId } });
+}
+
+async function hardDeleteOne(tx: Tx, actor: Actor, customerId: string, entryId: string, reason: string) {
+  const entry = await tx.creditLedger.findFirst({ where: { id: entryId, customerId } });
+  if (!entry) throw notFound('Credit ledger entry');
+
+  if (entry.type === 'payment' && entry.refType === 'credit_payment' && entry.refId) {
+    const payment = await tx.creditPayment.findFirst({
+      where: { id: entry.refId, customerId },
+      include: { allocations: true, tenders: true },
+    });
+    if (payment) {
+      for (const allocation of payment.allocations) {
+        const bill = await tx.creditBill.findUnique({ where: { id: allocation.creditBillId } });
+        if (bill) {
+          const paidAmount = bill.paidAmount - allocation.amount;
+          await tx.creditBill.update({
+            where: { id: bill.id },
+            data: { paidAmount: paidAmount < 0n ? 0n : paidAmount, status: billStatus({ ...bill, paidAmount: paidAmount < 0n ? 0n : paidAmount }) },
+          });
+        }
+      }
+      await tx.cashMovement.deleteMany({ where: { refId: payment.id, type: 'credit_collection' } });
+      await tx.creditPaymentAllocation.deleteMany({ where: { paymentId: payment.id } });
+      await tx.creditPaymentTender.deleteMany({ where: { paymentId: payment.id } });
+      await tx.creditPayment.delete({ where: { id: payment.id } });
+    }
+  } else if (entry.type === 'sale' && entry.refType === 'sale' && entry.refId) {
+    const bill = await tx.creditBill.findFirst({ where: { customerId, saleId: entry.refId } });
+    if (bill) await deleteCreditBillHard(tx, bill.id);
+  } else if (entry.type === 'return' && entry.refType === 'sale' && entry.refId) {
+    const bill = await tx.creditBill.findFirst({ where: { customerId, saleId: entry.refId } });
+    if (bill) {
+      const returnedAmount = bill.returnedAmount - entry.credit;
+      await tx.creditBill.update({
+        where: { id: bill.id },
+        data: { returnedAmount: returnedAmount < 0n ? 0n : returnedAmount, status: billStatus({ ...bill, returnedAmount: returnedAmount < 0n ? 0n : returnedAmount }) },
+      });
+    }
+  } else if ((entry.type === 'adjustment' || entry.type === 'write_off') && entry.refType === 'credit_bill') {
+    if (entry.debit > 0n && entry.refId) {
+      const bill = await tx.creditBill.findFirst({ where: { id: entry.refId, customerId } });
+      if (bill) await deleteCreditBillHard(tx, bill.id);
+    } else if (entry.credit > 0n && entry.refId) {
+      const billIds = entry.refId.split(',').filter(Boolean);
+      let remaining = entry.credit;
+      for (const billId of billIds) {
+        if (remaining <= 0n) break;
+        const bill = await tx.creditBill.findUnique({ where: { id: billId } });
+        if (!bill) continue;
+        const take = remaining < bill.writtenOff ? remaining : bill.writtenOff;
+        if (take > 0n) {
+          await tx.creditBill.update({
+            where: { id: bill.id },
+            data: { writtenOff: bill.writtenOff - take, status: billStatus({ ...bill, writtenOff: bill.writtenOff - take }) },
+          });
+          remaining -= take;
+        }
+      }
+    }
+  }
+
+  await tx.creditLedger.delete({ where: { id: entry.id } });
+
+  const remaining = await tx.creditLedger.findMany({
+    where: { customerId },
+    select: { debit: true, credit: true },
+  });
+  const balance = remaining.reduce((sum, row) => sum + row.debit - row.credit, 0n);
+  await tx.creditAccount.update({ where: { customerId }, data: { balance } });
+
+  await audit(tx, actor, {
+    action: 'credit.statement_hard_delete',
+    entity: 'credit_ledger',
+    entityId: entry.id,
+    before: { balanceAfter: entry.balanceAfter, debit: entry.debit, credit: entry.credit, type: entry.type },
+    after: { deleted: true, balance },
+    reason,
+  });
+}
+
+export async function hardDeleteLedgerEntry(actor: Actor, customerId: string, entryId: string, reason: string) {
+  const approvals = new Approvals(actor);
+  await approvals.require('credit.statement_manage');
+  return withTx(async (tx) => {
+    await lockCreditAccount(tx, customerId);
+    await hardDeleteOne(tx, actor, customerId, entryId, reason);
+    await approvals.consume(tx, `ledger_hard_delete:${entryId}`);
+    return { credit: await creditSnapshot(tx, customerId) };
+  });
+}
+
+export async function hardDeleteLedgerEntries(actor: Actor, customerId: string, entryIds: string[], reason: string) {
+  const approvals = new Approvals(actor);
+  await approvals.require('credit.statement_manage');
+  return withTx(async (tx) => {
+    await lockCreditAccount(tx, customerId);
+    for (const entryId of entryIds) await hardDeleteOne(tx, actor, customerId, entryId, reason);
+    await approvals.consume(tx, `ledger_hard_delete:${entryIds.join(',')}`);
+    return { credit: await creditSnapshot(tx, customerId), deletedCount: entryIds.length };
   });
 }
 

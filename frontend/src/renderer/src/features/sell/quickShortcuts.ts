@@ -11,7 +11,7 @@ export interface SellShortcut {
 
 export const SELL_SHORTCUTS: SellShortcut[] = [
   { keys: 'Esc', label: 'Back to scan / search box', group: 'Bill' },
-  { keys: 'F2', label: 'Item list — ↑ ↓ choose, Enter add, Ctrl+← → category', group: 'Bill', primary: true, hint: 'Items' },
+  { keys: 'F2', label: 'Item list — ↑ ↓ choose, Enter add, - take one off, Ctrl+← → category', group: 'Bill', primary: true, hint: 'Items' },
   { keys: '3*code', label: 'Add 3 of an item (type qty * code)', group: 'Bill' },
   { keys: '↑ ↓', label: 'Select bill line', group: 'Bill' },
   { keys: '+ / −', label: 'Increase / decrease qty of selected line', group: 'Bill' },

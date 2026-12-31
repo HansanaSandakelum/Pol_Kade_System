@@ -37,8 +37,12 @@ export const creditApi = {
       b,
       { headers: { 'Idempotency-Key': key } },
     ),
-  adjust: (customerId: string, b: { type: 'debit' | 'credit' | 'write_off'; amount: number; reason: string; billId?: string }) =>
+  adjust: (customerId: string, b: { type: 'debit' | 'credit' | 'write_off'; amount: number; reason: string; date?: string; billId?: string }) =>
     post<{ credit: CreditSnapshot }>(`/credit/accounts/${customerId}/adjustments`, b),
+  updateLedgerEntry: (customerId: string, entryId: string, b: { amount?: number; date?: string; note?: string }) =>
+    patch<{ ledgerEntry: unknown; credit: CreditSnapshot }>(`/credit/accounts/${customerId}/ledger/${entryId}`, b),
+  removeLedgerEntries: (customerId: string, entryIds: string[], reason: string) =>
+    del<{ credit: CreditSnapshot; deletedCount: number }>(`/credit/accounts/${customerId}/ledger`, { data: { entryIds, reason } }),
   update: (customerId: string, b: { creditLimit?: number; termDays?: number; blocked?: boolean; blockedReason?: string | null; enabled?: boolean }) =>
     patch<CreditSnapshot>(`/credit/accounts/${customerId}`, b),
   reminder: (customerId: string) => get<{ text: string; phone: string | null; variables: Record<string, string> }>(`/credit/accounts/${customerId}/reminder-text`),

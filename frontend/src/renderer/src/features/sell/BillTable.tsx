@@ -27,7 +27,7 @@ export function BillTable({ onAfterAction }: { onAfterAction: () => void }) {
 
   return (
     <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
-      <div className={cn('grid shrink-0 gap-2 border-b border-line/70 px-2 pb-2.5 text-[12px] text-muted', COLS)}>
+      <div className={cn('grid shrink-0 gap-2 border-b border-line/70 px-2 pb-1.5 text-[12px] text-muted', COLS)}>
         <span>#</span>
         <span>Item</span>
         <span className="text-right">Price</span>
@@ -72,12 +72,12 @@ export function BillTable({ onAfterAction }: { onAfterAction: () => void }) {
                 onClick={() => select(l.lineId)}
                 onDoubleClick={() => open('line', { lineFocus: 'qty' })}
                 className={cn(
-                  'mt-1 grid cursor-default items-center gap-2 rounded-2xl px-2 py-2 text-[13px] transition-colors',
+                  'mt-0.5 grid cursor-default items-center gap-2 rounded-xl px-2 py-1 text-[13px] transition-colors',
                   COLS,
                   sel ? 'bg-accent-tint shadow-[inset_3px_0_0_rgb(var(--c-accent))]' : 'hover:bg-raised',
                 )}
               >
-                <span className={cn('flex h-9 w-9 items-center justify-center rounded-xl text-[12px] font-medium tabular-nums', sel ? 'bg-accent text-accent-ink' : 'bg-raised text-muted')}>{i + 1}</span>
+                <span className={cn('flex h-7 w-7 items-center justify-center rounded-lg text-[12px] font-medium tabular-nums', sel ? 'bg-accent text-accent-ink' : 'bg-raised text-muted')}>{i + 1}</span>
                 <span className="min-w-0">
                   {(() => {
                     const n = lineName(byId, l.productId, l.name, lang);
@@ -134,7 +134,7 @@ export function BillTable({ onAfterAction }: { onAfterAction: () => void }) {
       </div>
 
       {lines.length > 0 && (
-        <div className="flex shrink-0 flex-wrap gap-x-4 gap-y-1 border-t border-line/70 px-2 pt-3 text-[11.5px] text-muted">
+        <div className="flex shrink-0 flex-wrap gap-x-4 gap-y-1 border-t border-line/70 px-2 pt-2 text-[11.5px] text-muted">
           <span>
             <Kbd>↑ ↓</Kbd> select line
           </span>
